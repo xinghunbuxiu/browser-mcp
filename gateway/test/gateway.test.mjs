@@ -27,12 +27,17 @@ test("gateway authenticates users, proxies owned sessions and protects Worker to
   const gatewayPort = await freePort();
   const workerSessions = new Set();
   let workerInstanceId = "523e4567-e89b-42d3-a456-426614174000";
+  let workerInventoryStatus = 200;
   let workerSessionSequence = 0;
   const worker = createServer(async (req, res) => {
     assert.equal(req.headers.authorization, "Bearer worker-secret");
     const url = new URL(req.url, "http://worker");
     res.setHeader("content-type", "application/json");
     if (req.method === "GET" && url.pathname === "/v1/sessions") {
+      if (workerInventoryStatus !== 200) {
+        res.writeHead(workerInventoryStatus).end(JSON.stringify({ error: "inventory unavailable" }));
+        return;
+      }
       res.end(JSON.stringify({ workerInstanceId, sessions: [...workerSessions].map(sessionId => ({ sessionId })) }));
       return;
     }
@@ -495,7 +500,17 @@ test("gateway authenticates users, proxies owned sessions and protects Worker to
   const recreated = await fetch(base + "/api/lixh-browser/sessions", { method: "POST", headers, body: JSON.stringify({ profile: "android" }) });
   assert.equal(recreated.status, 201);
   const beforeWorkerRestart = await fetch(base + "/api/lixh-browser/sessions", { headers });
-  assert.equal((await beforeWorkerRestart.json()).sessions.length, 1);
+  const activeInventory = (await beforeWorkerRestart.json()).sessions;
+  assert.equal(activeInventory.length, 1);
+  assert.equal(activeInventory[0].status, "active");
+
+  workerInventoryStatus = 503;
+  const unavailableInventory = await fetch(base + "/api/lixh-browser/sessions", { headers });
+  assert.equal(unavailableInventory.status, 503);
+  workerInventoryStatus = 200;
+  const afterTransientInventoryFailure = await fetch(base + "/api/lixh-browser/sessions", { headers });
+  assert.equal((await afterTransientInventoryFailure.json()).sessions[0].status, "active",
+    "a failed inventory request must not mark live sessions lost");
 
   gateway.kill("SIGTERM");
   await once(gateway, "exit");
