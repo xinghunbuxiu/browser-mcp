@@ -7,6 +7,7 @@ type TabItem = { tabId: string; url: string; title: string; active: boolean };
 type EventItem = { sequence?: number; occurredAt?: string; type?: string; action?: string; outcome?: string; url?: string; durationMs?: number; screenshotAvailable?: boolean; error?: string };
 type DiagnosticItem = { eventId: string; occurredAt: string; tabId: string; type: "console" | "pageerror" | "request" | "response" | "requestfailed"; level?: string; message?: string; method?: string; url?: string; status?: number; durationMs?: number; failure?: string };
 type TraceManifest = { sessionId: string; profile: Profile; engine: string; createdAt: string; closedAt: string; traceAvailable: boolean; events: EventItem[]; diagnostics: DiagnosticItem[]; screenshots: { name: string; sizeBytes: number }[] };
+type ArchiveItem = { sessionId: string; profile: Profile; closedAt: string; expiresAt: string; eventCount: number; diagnosticCount: number; screenshotCount: number; traceAvailable: boolean };
 const API = "/api/lixh-browser";
 function authorizationReturnTarget(): string | null {
   const value = new URLSearchParams(window.location.search).get("return_to");
@@ -37,6 +38,10 @@ export default function App() {
   const [events, setEvents] = useState<EventItem[]>([]);
   const [diagnostics, setDiagnostics] = useState<DiagnosticItem[]>([]);
   const [traceManifest, setTraceManifest] = useState<TraceManifest | null>(null);
+  const [archives, setArchives] = useState<ArchiveItem[]>([]);
+  const [archivePage, setArchivePage] = useState(1);
+  const [archivesHasMore, setArchivesHasMore] = useState(false);
+  const [archivesLoading, setArchivesLoading] = useState(false);
   const [diagnosticFilter, setDiagnosticFilter] = useState<"all" | "console" | "network">("all");
   const [tabs, setTabs] = useState<TabItem[]>([]);
   const [busy, setBusy] = useState(false);
@@ -63,10 +68,50 @@ export default function App() {
     const timer = window.setInterval(() => { setScreenshotTick(Date.now()); void syncTabs(); }, 1500);
     return () => window.clearInterval(timer);
   }, [sessionId]);
-  useEffect(() => { fetch("/api/auth/me", { credentials: "same-origin" }).then(r => r.json()).then(async d => { setAuthenticated(!!d.authenticated); if (d.authenticated) { const r = await request("/sessions"); const first = r.sessions?.find((session: { status?: string }) => session.status === "active"); if (first) { setSessionId(first.sessionId); setProfile(first.profile); } else if (r.sessions?.some((session: { status?: string }) => session.status === "lost")) { setNotice("上次浏览会话已丢失，无法恢复原页面。请创建新会话继续使用。"); } } }).catch(() => setAuthenticated(false)); }, []);
+  useEffect(() => {
+    fetch("/api/auth/me", { credentials: "same-origin" }).then(r => r.json()).then(async d => {
+      setAuthenticated(!!d.authenticated);
+      if (d.authenticated) {
+        const r = await request("/sessions");
+        const first = r.sessions?.find((session: { status?: string }) => session.status === "active");
+        if (first) { setSessionId(first.sessionId); setProfile(first.profile); }
+        else if (r.sessions?.some((session: { status?: string }) => session.status === "lost")) {
+          setNotice("上次浏览会话已丢失，无法恢复原页面。请创建新会话继续使用。");
+        }
+        await refreshArchives(1);
+      }
+    }).catch(() => setAuthenticated(false));
+  }, []);
   async function login(e: FormEvent) { e.preventDefault(); await run(async () => { await request("/auth/login", { method: "POST", body: JSON.stringify({ username, password }) }); setPassword(""); if (authorizationReturnTo) { window.location.replace(authorizationReturnTo); return; } setAuthenticated(true); setNotice("登录成功"); }); }
-  async function logout() { await run(async () => { await request("/auth/logout", { method: "POST" }); setAuthenticated(false); setSessionId(""); setEvents([]); setDiagnostics([]); setTabs([]); }); }
+  async function logout() { await run(async () => { await request("/auth/logout", { method: "POST" }); setAuthenticated(false); setSessionId(""); setEvents([]); setDiagnostics([]); setTabs([]); setArchives([]); setTraceManifest(null); }); }
   async function run(task: () => Promise<void>) { setBusy(true); setNotice(""); try { await task(); } catch (e) { setNotice(e instanceof Error ? e.message : "操作失败"); } finally { setBusy(false); } }
+  async function refreshArchives(page = 1) {
+    setArchivesLoading(true);
+    try {
+      const result = await request(`/archives?page=${page}&pageSize=10`);
+      setArchives(result.archives || []);
+      setArchivePage(result.page || page);
+      setArchivesHasMore(result.hasMore === true);
+    } finally {
+      setArchivesLoading(false);
+    }
+  }
+  async function openArchive(id: string) {
+    await run(async () => {
+      const result = await request(`/sessions/${id}/artifacts`);
+      setTraceManifest(result.manifest || null);
+      setNotice("已打开历史操作追踪");
+    });
+  }
+  async function deleteArchive(id: string) {
+    if (!window.confirm("删除这份历史追踪？删除后无法恢复，原会话记录仍会保留。")) return;
+    await run(async () => {
+      await request(`/archives/${id}`, { method: "DELETE" });
+      if (traceManifest?.sessionId === id) setTraceManifest(null);
+      await refreshArchives(archivePage);
+      setNotice("历史归档已删除");
+    });
+  }
   async function createSession() { await run(async () => { const r = await request("/sessions", { method: "POST", body: JSON.stringify({ profile }) }); setSessionId(r.session?.sessionId || ""); setCurrentUrl(""); setEvents([]); setDiagnostics([]); setTraceManifest(null); setNotice("会话已创建"); }); }
   async function navigate() { if (!sessionId) return setNotice("请先创建会话"); await run(async () => { await request(`/sessions/${sessionId}`, { method: "POST", body: JSON.stringify({ url: address }) }); setCurrentUrl(address); await refreshEvents(); await refreshDiagnostics(); }); }
   async function historyNavigate(direction: "back" | "forward") {
@@ -104,6 +149,7 @@ export default function App() {
         const archived = await request(`/sessions/${closedId}/artifacts`);
         setTraceManifest(archived.manifest || null);
         setNotice(archived.manifest ? "会话已关闭，操作追踪已归档" : "会话已关闭，但没有可用追踪归档");
+        await refreshArchives(1);
       } catch {
         setTraceManifest(null);
         setNotice("会话已关闭，追踪归档暂不可用");
@@ -184,6 +230,34 @@ export default function App() {
             </aside>
           </div>
         </section>}
+        <section className="panel-card archive-panel">
+          <div className="card-head">
+            <div><h3>历史归档</h3><p>已关闭会话的操作追踪 · 自动保留至到期时间</p></div>
+            <button className="text-button" disabled={archivesLoading || busy} onClick={() => refreshArchives(1)}>刷新</button>
+          </div>
+          {archivesLoading && <div className="quiet-empty">正在读取归档…</div>}
+          {!archivesLoading && !archives.length && <div className="quiet-empty">暂无可用历史归档。关闭浏览会话后，追踪记录会出现在这里。</div>}
+          {!!archives.length && <div className="archive-list">
+            {archives.map(archive => <article className="archive-row" key={archive.sessionId}>
+              <div className="archive-main">
+                <b>{archive.profile === "android" ? "Android / Chromium" : "iPhone / WebKit"}</b>
+                <small>关闭于 {new Date(archive.closedAt).toLocaleString()}</small>
+                <small>{archive.eventCount} 个操作 · {archive.diagnosticCount} 条诊断 · {archive.screenshotCount} 张截图</small>
+                <small>保留至 {new Date(archive.expiresAt).toLocaleString()}</small>
+              </div>
+              <div className="archive-actions">
+                <button className="outline" disabled={busy} onClick={() => openArchive(archive.sessionId)}>查看追踪</button>
+                {archive.traceAvailable && <a className="text-button" href={`${API}/sessions/${archive.sessionId}/artifacts/trace.zip`} download="lixh-trace.zip">下载 ZIP</a>}
+                <button className="text-button archive-delete" disabled={busy} onClick={() => deleteArchive(archive.sessionId)}>删除</button>
+              </div>
+            </article>)}
+          </div>}
+          <div className="archive-pagination">
+            <button className="outline" disabled={archivesLoading || archivePage <= 1} onClick={() => refreshArchives(archivePage - 1)}>上一页</button>
+            <span>第 {archivePage} 页</span>
+            <button className="outline" disabled={archivesLoading || !archivesHasMore} onClick={() => refreshArchives(archivePage + 1)}>下一页</button>
+          </div>
+        </section>
         <div className="bottom-grid"><section className="panel-card"><div className="card-head"><div><h3>操作记录</h3><p>当前会话的导航与动作事件</p></div><button className="text-button" disabled={!sessionId || busy} onClick={() => run(refreshEvents)}>刷新记录</button></div>{events.length ? <div className="event-list">{events.map((ev,i)=><div className="event" key={ev.sequence ?? i}><span className={ev.outcome === "success" ? "event-mark ok" : "event-mark"}>{ev.outcome === "success" ? "✓" : "!"}</span><div><b>{ev.action || ev.type || "event"}</b><small>{ev.url || "—"}</small></div><time>{ev.durationMs ?? 0} ms</time></div>)}</div> : <div className="quiet-empty">暂无事件记录</div>}</section><section className="panel-card"><div className="card-head"><div><h3>会话信息</h3><p>隔离环境与安全状态</p></div></div><div className="info-row"><span>运行配置</span><b>{profile === "android" ? "Android / Chromium" : "iPhone / WebKit"}</b></div><div className="info-row"><span>网络策略</span><b className="muted">HTTPS 限制 · SSRF 检查</b></div><div className="info-row"><span>会话存储</span><b>独立 BrowserContext</b></div><div className="info-row"><span>实时画面</span><b className="muted">截图轮询（非视频流）</b></div></section></div>
       </section>
     </section>
