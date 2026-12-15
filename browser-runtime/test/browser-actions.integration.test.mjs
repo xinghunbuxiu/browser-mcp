@@ -62,6 +62,11 @@ test("real browser navigation, structured actions and JPEG screenshot work end-t
     const continueReference = accessibility.references.find(reference => reference.name === "Continue");
     assert.ok(emailReference, "snapshot should expose the Email input reference");
     assert.ok(continueReference, "snapshot should expose the Continue button reference");
+    const sessionState = manager.sessions.get(session.sessionId);
+    assert.equal(sessionState.activePageId.value, accessibility.tabId);
+    assert.equal(sessionState.snapshotIds.get(accessibility.tabId), accessibility.snapshotId);
+    assert.equal(sessionState.elementReferences.has(emailReference.id), true);
+    assert.equal(sessionState.elementReferences.get(emailReference.id).documentVersion, sessionState.documentVersions.get(accessibility.tabId));
 
     const fillByReference = await manager.executeAction(session.sessionId, {
       type: "fill_ref", ref_id: emailReference.id, snapshot_id: accessibility.snapshotId, value: "ref@example.invalid"
