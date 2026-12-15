@@ -100,6 +100,18 @@ test("real browser navigation, structured actions and JPEG screenshot work end-t
     assert.equal(forward.outcome, "success");
     assert.match(forward.url, /\/second$/);
 
+    const tabSwitchSnapshot = await manager.accessibilitySnapshot(session.sessionId);
+    const tabSwitchReference = tabSwitchSnapshot.references.find(reference => reference.name === "Continue");
+    assert.ok(tabSwitchReference);
+    await manager.createTab(session.sessionId);
+    await manager.activateTab(session.sessionId, tabSwitchSnapshot.tabId);
+    await assert.rejects(
+      manager.executeAction(session.sessionId, {
+        type: "click_ref", ref_id: tabSwitchReference.id, snapshot_id: tabSwitchSnapshot.snapshotId
+      }),
+      /stale element reference/
+    );
+
     const actions = [
       { type: "fill", selector: "#email", value: "user@example.invalid" },
       { type: "type", selector: "#code", value: "1234" },
