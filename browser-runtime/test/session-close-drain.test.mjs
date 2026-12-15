@@ -30,6 +30,14 @@ test("closing a session drains an in-flight navigation before stopping its trace
   );
   try {
     const session = await manager.create("android");
+    const tabCreates = await Promise.allSettled(
+      Array.from({ length: 8 }, () => manager.createTab(session.sessionId))
+    );
+    assert.equal(tabCreates.filter(result => result.status === "fulfilled").length, 4,
+      "concurrent tab creation must reserve capacity before awaiting Playwright");
+    assert.equal((await manager.listTabs(session.sessionId)).length, 5,
+      "a session must never exceed its configured tab capacity");
+
     const navigation = manager.navigate(session.sessionId, `http://127.0.0.1:${address.port}/slow`);
     await requestStarted;
 
