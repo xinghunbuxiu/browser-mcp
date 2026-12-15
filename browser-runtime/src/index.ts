@@ -174,7 +174,7 @@ const server = createServer(async (req, res) => {
     return;
   }
 
-  const diagnosticsMatch = url.pathname.match(/^\\/v1\\/sessions\\/([0-9a-f-]{36})\\/diagnostics$/i);
+  const diagnosticsMatch = url.pathname.match(/^\/v1\/sessions\/([0-9a-f-]{36})\/diagnostics$/i);
   if (req.method === "GET" && diagnosticsMatch) {
     const rawLimit = Number(url.searchParams.get("limit") ?? 100);
     const limit = Number.isInteger(rawLimit) ? Math.min(Math.max(rawLimit, 1), 300) : 100;
