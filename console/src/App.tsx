@@ -78,11 +78,11 @@ export default function App() {
         else if (r.sessions?.some((session: { status?: string }) => session.status === "lost")) {
           setNotice("上次浏览会话已丢失，无法恢复原页面。请创建新会话继续使用。");
         }
-        await refreshArchives(1);
+        await refreshArchives(1).catch(() => setNotice("历史归档暂时无法读取"));
       }
     }).catch(() => setAuthenticated(false));
   }, []);
-  async function login(e: FormEvent) { e.preventDefault(); await run(async () => { await request("/auth/login", { method: "POST", body: JSON.stringify({ username, password }) }); setPassword(""); if (authorizationReturnTo) { window.location.replace(authorizationReturnTo); return; } setAuthenticated(true); setNotice("登录成功"); }); }
+  async function login(e: FormEvent) { e.preventDefault(); await run(async () => { await request("/auth/login", { method: "POST", body: JSON.stringify({ username, password }) }); setPassword(""); if (authorizationReturnTo) { window.location.replace(authorizationReturnTo); return; } setAuthenticated(true); await refreshArchives(1); setNotice("登录成功"); }); }
   async function logout() { await run(async () => { await request("/auth/logout", { method: "POST" }); setAuthenticated(false); setSessionId(""); setEvents([]); setDiagnostics([]); setTabs([]); setArchives([]); setTraceManifest(null); }); }
   async function run(task: () => Promise<void>) { setBusy(true); setNotice(""); try { await task(); } catch (e) { setNotice(e instanceof Error ? e.message : "操作失败"); } finally { setBusy(false); } }
   async function refreshArchives(page = 1) {
@@ -149,11 +149,11 @@ export default function App() {
         const archived = await request(`/sessions/${closedId}/artifacts`);
         setTraceManifest(archived.manifest || null);
         setNotice(archived.manifest ? "会话已关闭，操作追踪已归档" : "会话已关闭，但没有可用追踪归档");
-        await refreshArchives(1);
       } catch {
         setTraceManifest(null);
         setNotice("会话已关闭，追踪归档暂不可用");
       }
+      await refreshArchives(1).catch(() => setNotice("会话已关闭，但历史归档列表暂不可用"));
     });
   }
   if (authenticated === null) return <main className="shell"><div className="auth-loading">正在验证登录状态…</div></main>;
