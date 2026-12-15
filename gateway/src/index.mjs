@@ -595,8 +595,23 @@ const server = createServer(async (req, res) => {
   }
   const session = sessionIdFrom(url.pathname);
   if (session) {
-    const ownership = await database.pool.query("SELECT 1 FROM browser_session_ownership WHERE worker_session_id = $1 AND user_id = $2 AND lifecycle_state = 'active'", [session.id, user.id]);
+    const ownership = await database.pool.query(
+      "SELECT lifecycle_state AS status FROM browser_session_ownership WHERE worker_session_id = $1 AND user_id = $2 AND lifecycle_state IN ('active', 'lost', 'expired')",
+      [session.id, user.id]
+    );
     if (!ownership.rowCount) return json(res, 404, { error: "session not found" });
+    const lifecycleState = ownership.rows[0].status;
+    if (session.suffix !== "close" && lifecycleState !== "active") {
+      return json(res, 404, { error: "session not found" });
+    }
+    if (session.suffix === "close" && lifecycleState !== "active") {
+      await database.pool.query(
+        "UPDATE browser_session_ownership SET lifecycle_state = 'closed', closed_at = now() WHERE worker_session_id = $1 AND user_id = $2 AND lifecycle_state IN ('lost', 'expired')",
+        [session.id, user.id]
+      );
+      screenshotLastCapture.delete(session.id);
+      return json(res, 200, { closed: true });
+    }
     try {
       if (!session.suffix && req.method === "POST") {
         const body = await bodyJson(req);
