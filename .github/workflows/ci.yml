@@ -75,3 +75,12 @@ jobs:
         run: npm install --prefix console --no-audit --no-fund
       - name: Type-check and build Browser Console
         run: npm run build --prefix console
+      - name: Build Console container image
+        run: docker build -t lixh-browser-console console
+
+  deployment-config:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Validate Compose deployment configuration
+        run: docker compose --env-file deploy/.env.example -f deploy/compose.yaml config --quiet

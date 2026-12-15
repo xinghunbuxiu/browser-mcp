@@ -8,6 +8,7 @@ This repository is being migrated in stages from the original platform repositor
 - `gateway/` — identity, OAuth, session ownership and the authorized backend entry point.
 - `console/` — React + Vite PC console for login, session management, browser navigation, screenshots and validated actions.
 - `src/` — MCP Streamable HTTP adapter. It authenticates tool calls through the Gateway and delegates browser operations; it does not launch browsers itself.
+- `deploy/` and `egress/` — Docker Compose stack and restricted HTTPS outbound proxy.
 
 ## Component ownership
 
@@ -17,11 +18,14 @@ This repository is being migrated in stages from the original platform repositor
 | MCP Server | `src/` | Migrated and independently tested |
 | Gateway / OAuth / identity | `gateway/` | Migrated; integration CI passed |
 | Browser Console | `console/` | Migrated; build/typecheck CI added |
-| Deployment stack | Original platform repository, `cloud/deploy/` | Migration pending |
+| Container deployment | `deploy/` | Migrated and aligned to current repository paths; not deployed |
+| Egress proxy | `egress/` | Migrated; policy review still required |
 
-The old platform repository remains the integration/deployment source until deployment configuration is migrated and the complete stack is verified. The old Console and Worker copies must not be deleted before that cutover.
+The old platform repository remains the integration/deployment source until the stack is deployed and verified in the target environment. Old component copies must not be deleted before that cutover.
 
-## Browser Runtime
+## Run locally
+
+### Browser Runtime
 
 Requirements: Node.js 22+, Chromium and WebKit Playwright browsers.
 
@@ -34,21 +38,7 @@ LIXH_BROWSER_WORKER_TOKEN='replace-with-a-long-random-secret' npm run dev
 
 The Worker listens on `127.0.0.1:4318` by default. It must only be reachable by the trusted Gateway on a private network; do not expose the Worker API publicly.
 
-Build the runtime container from the repository root:
-
-```sh
-docker build -f browser-runtime/Dockerfile -t lixh-browser-runtime browser-runtime
-```
-
-Run its test suite:
-
-```sh
-cd browser-runtime
-npm install
-npm test
-```
-
-## Gateway
+### Gateway
 
 Requirements: Node.js 22+ and PostgreSQL 16+.
 
@@ -72,7 +62,7 @@ npm install
 cd gateway && npm install && npm test
 ```
 
-## Browser Console
+### Browser Console
 
 Requirements: Node.js 22+.
 
@@ -88,13 +78,7 @@ Vite listens on `127.0.0.1:4173` and proxies `/api` to Gateway at `127.0.0.1:431
 
 The page preview is authenticated JPEG screenshot polling every 1.5 seconds, not a video stream or WebRTC. Device profiles emulate browser characteristics and are not physical Android/iOS devices.
 
-Build and type-check:
-
-```sh
-npm run build --prefix console
-```
-
-## MCP Server
+### MCP Server
 
 Requirements: Node.js 22+.
 
@@ -105,6 +89,20 @@ npm start
 ```
 
 The MCP endpoint is `/mcp` (default port `4320`). The Gateway remains its only backend dependency.
+
+## Container deployment
+
+See [deploy/README.md](deploy/README.md). The Compose stack exposes only the Console reverse-proxy port on host loopback; it routes the Console, Gateway API/OAuth endpoints and MCP endpoint on one public origin. Browser Runtime and PostgreSQL remain private. The Browser Runtime reaches the Internet only through the HTTPS egress proxy.
+
+```sh
+cd deploy
+cp .env.example .env
+# Replace all placeholder secrets.
+docker compose -f compose.yaml config
+docker compose -f compose.yaml up -d --build
+```
+
+This does not configure the host HTTPS reverse proxy or deploy the stack to a server.
 
 ## Security boundaries
 
