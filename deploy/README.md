@@ -1,0 +1,41 @@
+# Lixh Browser deployment
+
+This Compose stack is aligned with the repository layout. It runs PostgreSQL, the Browser Runtime, Gateway, MCP Server, an HTTPS-only browser egress proxy, and the Console reverse-proxy/static frontend.
+
+## Requirements
+
+- Docker Engine with Docker Compose v2.
+- A host reverse proxy or edge proxy that terminates HTTPS and forwards the public hostname to `127.0.0.1:4173`.
+- A DNS name whose public origin matches `LIXH_BROWSER_OAUTH_ISSUER`.
+
+## Configure and start
+
+```sh
+cp .env.example .env
+# Replace every placeholder with independently generated secrets.
+docker compose -f compose.yaml config
+docker compose -f compose.yaml up -d --build
+```
+
+The Console container is the only published application port and binds to host loopback at `127.0.0.1:4173`. Put the public HTTPS reverse proxy in front of it. The Console Nginx routes:
+
+- `/` to the static React application.
+- `/api/*`, `/oauth/*`, and `/.well-known/*` to Gateway.
+- `/mcp` to MCP Server.
+
+This keeps browser login cookies, OAuth endpoints and MCP on one public origin. Configure the outer HTTPS proxy to preserve the original `Host` and set `X-Forwarded-Proto: https`. Do not publish Gateway, MCP, Browser Runtime, PostgreSQL, or the egress proxy directly.
+
+## Network boundaries
+
+- The `control` network is internal. Browser Runtime has no direct Internet route.
+- Only the egress proxy joins both `control` and `internet`; Browser Runtime uses it for outbound HTTPS.
+- Squid permits CONNECT to TCP/443 and denies special-use/private destination ranges.
+- Gateway is the only service allowed to call Browser Runtime.
+- PostgreSQL data and browser artifacts use named volumes.
+
+## Important limitations
+
+- Browser Runtime sessions are in-memory. Restarting that container invalidates active browser contexts; the database stores ownership metadata, not a restorable browser process.
+- Screenshot preview is periodic JPEG polling, not WebRTC/video streaming.
+- BrowserContext isolation is not a host-level security boundary. Use hardened container hosts, resource limits and operational monitoring.
+- This stack has not been deployed or penetration-tested. Review proxy headers, TLS, DNS rebinding behavior, outbound policy, backup/restore and resource sizing before production exposure.

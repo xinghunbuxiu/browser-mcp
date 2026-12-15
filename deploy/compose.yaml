@@ -1,0 +1,170 @@
+services:
+  database:
+    image: postgres:16-bookworm
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: lixh_browser
+      POSTGRES_USER: lixh_browser
+      POSTGRES_PASSWORD: ${LIXH_BROWSER_DATABASE_PASSWORD:?set LIXH_BROWSER_DATABASE_PASSWORD}
+    volumes:
+      - gateway-database:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U lixh_browser -d lixh_browser"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    shm_size: 256m
+    mem_limit: 512m
+    cpus: 1.0
+    networks:
+      - control
+
+  egress-proxy:
+    build:
+      context: ../egress
+    restart: unless-stopped
+    read_only: true
+    tmpfs:
+      - /tmp:size=64m,noexec,nosuid
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 128
+    networks:
+      internet:
+        gw_priority: 1
+      control:
+        gw_priority: 0
+
+  browser-runtime:
+    build:
+      context: ../browser-runtime
+    restart: unless-stopped
+    environment:
+      NODE_ENV: production
+      PORT: "4318"
+      LIXH_BROWSER_WORKER_HOST: 0.0.0.0
+      LIXH_BROWSER_WORKER_TOKEN: ${LIXH_BROWSER_WORKER_TOKEN:?set LIXH_BROWSER_WORKER_TOKEN}
+      LIXH_BROWSER_EGRESS_PROXY: http://egress-proxy:3128
+      LIXH_BROWSER_ARTIFACT_DIR: /var/lib/lixh-browser/artifacts
+    volumes:
+      - worker-artifacts:/var/lib/lixh-browser/artifacts
+    depends_on:
+      - egress-proxy
+    read_only: true
+    tmpfs:
+      - /tmp:size=256m,noexec,nosuid
+    shm_size: 1gb
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 256
+    mem_limit: 3g
+    cpus: 2.0
+    networks:
+      - control
+    expose:
+      - "4318"
+
+  mcp:
+    build:
+      context: ..
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    environment:
+      NODE_ENV: production
+      LIXH_BROWSER_MCP_HOST: 0.0.0.0
+      LIXH_BROWSER_MCP_PORT: "4320"
+      LIXH_BROWSER_MCP_GATEWAY_URL: http://gateway:4319
+      LIXH_BROWSER_MCP_RESOURCE_URI: ${LIXH_BROWSER_RESOURCE_AUDIENCE:?set LIXH_BROWSER_RESOURCE_AUDIENCE}
+      LIXH_BROWSER_MCP_OAUTH_ISSUER: ${LIXH_BROWSER_OAUTH_ISSUER:?set LIXH_BROWSER_OAUTH_ISSUER}
+    depends_on:
+      - gateway
+    read_only: true
+    tmpfs:
+      - /tmp:size=64m,noexec,nosuid
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 64
+    mem_limit: 256m
+    cpus: 0.5
+    networks:
+      - control
+    expose:
+      - "4320"
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:4320/health').then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"]
+      interval: 10s
+      timeout: 3s
+      retries: 10
+
+  gateway:
+    build:
+      context: ../gateway
+    restart: unless-stopped
+    environment:
+      NODE_ENV: production
+      LIXH_BROWSER_DATABASE_URL: postgresql://lixh_browser:${LIXH_BROWSER_DATABASE_PASSWORD}@database:5432/lixh_browser
+      LIXH_BROWSER_GATEWAY_HOST: 0.0.0.0
+      LIXH_BROWSER_GATEWAY_PORT: "4319"
+      LIXH_BROWSER_WORKER_URL: http://browser-runtime:4318
+      LIXH_BROWSER_WORKER_TOKEN: ${LIXH_BROWSER_WORKER_TOKEN:?set LIXH_BROWSER_WORKER_TOKEN}
+      LIXH_BROWSER_BOOTSTRAP_USERNAME: ${LIXH_BROWSER_BOOTSTRAP_USERNAME:-admin}
+      LIXH_BROWSER_BOOTSTRAP_PASSWORD: ${LIXH_BROWSER_BOOTSTRAP_PASSWORD:?set LIXH_BROWSER_BOOTSTRAP_PASSWORD}
+      LIXH_BROWSER_COOKIE_SECURE: "true"
+      LIXH_BROWSER_RESOURCE_AUDIENCE: ${LIXH_BROWSER_RESOURCE_AUDIENCE:?set LIXH_BROWSER_RESOURCE_AUDIENCE}
+      LIXH_BROWSER_OAUTH_ISSUER: ${LIXH_BROWSER_OAUTH_ISSUER:?set LIXH_BROWSER_OAUTH_ISSUER}
+      LIXH_BROWSER_OAUTH_CIMD_ALLOWED_HOSTS: ${LIXH_BROWSER_OAUTH_CIMD_ALLOWED_HOSTS:-}
+    depends_on:
+      browser-runtime:
+        condition: service_started
+      database:
+        condition: service_healthy
+    read_only: true
+    tmpfs:
+      - /tmp:size=64m,noexec,nosuid
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 128
+    mem_limit: 512m
+    cpus: 1.0
+    networks:
+      - control
+    expose:
+      - "4319"
+
+  console:
+    build:
+      context: ../console
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    depends_on:
+      - gateway
+      - mcp
+    ports:
+      - "127.0.0.1:4173:8080"
+    read_only: true
+    tmpfs:
+      - /var/cache/nginx:size=16m
+      - /var/run:size=4m
+      - /tmp:size=8m,noexec,nosuid
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 64
+    mem_limit: 128m
+    cpus: 0.5
+    networks:
+      - control
+
+networks:
+  control:
+    internal: true
+  internet:
+    driver: bridge
+
+volumes:
+  gateway-database:
+  worker-artifacts:
