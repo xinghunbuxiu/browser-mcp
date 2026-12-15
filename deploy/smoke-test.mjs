@@ -1,26 +1,48 @@
+import { request as httpRequest } from "node:http";
+
 const baseUrl = process.env.LIXH_SMOKE_BASE_URL ?? "http://127.0.0.1:4173";
 const origin = "https://browser.test";
-const commonHeaders = {
-  host: "browser.test",
-  origin,
-  "x-forwarded-proto": "https",
-  "content-type": "application/json"
-};
+
+function httpCall(path, method = "GET", cookie, body) {
+  return new Promise((resolve, reject) => {
+    const payload = body === undefined ? null : Buffer.from(JSON.stringify(body));
+    const request = httpRequest(new URL(path, baseUrl), {
+      method,
+      headers: {
+        host: "browser.test",
+        origin,
+        "x-forwarded-proto": "https",
+        ...(payload ? {
+          "content-type": "application/json",
+          "content-length": payload.length
+        } : {}),
+        ...(cookie ? { cookie } : {})
+      }
+    }, response => {
+      const chunks = [];
+      response.on("data", chunk => chunks.push(Buffer.from(chunk)));
+      response.on("end", () => resolve({
+        status: response.statusCode ?? 0,
+        headers: response.headers,
+        body: Buffer.concat(chunks)
+      }));
+    });
+    request.setTimeout(45_000, () => request.destroy(new Error(`${method} ${path} timed out`)));
+    request.on("error", reject);
+    if (payload) request.write(payload);
+    request.end();
+  });
+}
 
 async function waitForStack() {
   let lastError;
   for (let attempt = 0; attempt < 90; attempt += 1) {
     try {
-      const response = await fetch(`${baseUrl}/health`, {
-        headers: { host: "browser.test" },
-        signal: AbortSignal.timeout(2_000)
-      });
-      if (response.ok) return;
+      const response = await httpCall("/health");
+      if (response.status === 200) return;
       lastError = new Error(`health returned ${response.status}`);
     } catch (error) {
-      lastError = error instanceof Error && error.cause instanceof Error
-        ? new Error(`${error.message}: ${error.cause.message}`)
-        : error;
+      lastError = error;
     }
     await new Promise(resolve => setTimeout(resolve, 1_000));
   }
@@ -28,42 +50,31 @@ async function waitForStack() {
 }
 
 async function jsonRequest(path, method, cookie, body) {
-  const response = await fetch(baseUrl + path, {
-    signal: AbortSignal.timeout(45_000),
-    method,
-    headers: {
-      ...commonHeaders,
-      ...(cookie ? { cookie } : {})
-    },
-    ...(body === undefined ? {} : { body: JSON.stringify(body) })
-  });
-  const data = await response.json().catch(() => ({}));
-  if (!response.ok) throw new Error(`${method} ${path} failed (${response.status}): ${data.error ?? "no JSON error"}`);
-  return data;
+  const response = await httpCall(path, method, cookie, body);
+  let data = {};
+  try { data = JSON.parse(response.body.toString("utf8")); } catch {}
+  if (response.status < 200 || response.status >= 300) {
+    throw new Error(`${method} ${path} failed (${response.status}): ${data.error ?? response.body.toString("utf8").slice(0, 300)}`);
+  }
+  return { data, headers: response.headers };
 }
 
 await waitForStack();
-process.stdout.write("Console ingress health check passed.\\n");
+process.stdout.write("Console ingress health check passed.\n");
 
-const loginResponse = await fetch(baseUrl + "/api/auth/login", {
-  signal: AbortSignal.timeout(10_000),
-  method: "POST",
-  headers: commonHeaders,
-  body: JSON.stringify({
-    username: process.env.LIXH_BROWSER_BOOTSTRAP_USERNAME ?? "admin",
-    password: process.env.LIXH_BROWSER_BOOTSTRAP_PASSWORD
-  })
+const login = await jsonRequest("/api/auth/login", "POST", null, {
+  username: process.env.LIXH_BROWSER_BOOTSTRAP_USERNAME ?? "admin",
+  password: process.env.LIXH_BROWSER_BOOTSTRAP_PASSWORD
 });
-if (!loginResponse.ok) throw new Error(`Gateway login failed: ${loginResponse.status} ${await loginResponse.text()}`);
-process.stdout.write("Gateway login passed.\\n");
-const setCookies = loginResponse.headers.getSetCookie?.() ?? [loginResponse.headers.get("set-cookie") ?? ""];
-const sessionCookie = setCookies.map(value => value.split(";")[0]).find(value => value.startsWith("lixh_browser_console="));
+const setCookie = login.headers["set-cookie"] ?? [];
+const sessionCookie = setCookie.map(value => value.split(";")[0]).find(value => value.startsWith("lixh_browser_console="));
 if (!sessionCookie) throw new Error("Gateway did not issue the Console session cookie");
+process.stdout.write("Gateway login passed.\n");
 
 const created = await jsonRequest("/api/lixh-browser/sessions", "POST", sessionCookie, { profile: "android" });
-const browserSessionId = created.session?.sessionId;
+const browserSessionId = created.data.session?.sessionId;
 if (typeof browserSessionId !== "string") throw new Error("Browser Runtime did not create a session");
-process.stdout.write("Browser session creation passed.\\n");
+process.stdout.write("Browser session creation passed.\n");
 
 try {
   const navigation = await jsonRequest(
@@ -72,32 +83,31 @@ try {
     sessionCookie,
     { url: "https://example.com/" }
   );
-  if (navigation.event?.outcome !== "success") {
+  if (navigation.data.event?.outcome !== "success") {
     throw new Error("Browser Runtime navigation did not succeed");
   }
-
-  process.stdout.write("Browser navigation through egress proxy passed.\\n");
+  process.stdout.write("Browser navigation through egress proxy passed.\n");
 
   const tabs = await jsonRequest(
     `/api/lixh-browser/sessions/${browserSessionId}/tabs`,
     "GET",
     sessionCookie
   );
-  if (!Array.isArray(tabs.tabs) || tabs.tabs.length < 1 || !tabs.tabs[0].url.startsWith("https://example.com")) {
+  if (!Array.isArray(tabs.data.tabs) || tabs.data.tabs.length < 1 ||
+      !tabs.data.tabs[0].url.startsWith("https://example.com")) {
     throw new Error("Gateway did not return the navigated browser tab");
   }
+  process.stdout.write("Browser tab query passed.\n");
 
-  process.stdout.write("Browser tab query passed.\\n");
-
-  const screenshot = await fetch(
-    `${baseUrl}/api/lixh-browser/sessions/${browserSessionId}/screenshot`,
-    { headers: { host: "browser.test", cookie: sessionCookie }, signal: AbortSignal.timeout(15_000) }
+  const screenshot = await httpCall(
+    `/api/lixh-browser/sessions/${browserSessionId}/screenshot`,
+    "GET",
+    sessionCookie
   );
-  if (!screenshot.ok || !screenshot.headers.get("content-type")?.startsWith("image/jpeg")) {
+  if (screenshot.status !== 200 || !String(screenshot.headers["content-type"] ?? "").startsWith("image/jpeg")) {
     throw new Error(`Browser screenshot request failed: ${screenshot.status}`);
   }
-  const image = await screenshot.arrayBuffer();
-  if (image.byteLength < 100) throw new Error("Browser screenshot is unexpectedly empty");
+  if (screenshot.body.length < 100) throw new Error("Browser screenshot is unexpectedly empty");
 
   process.stdout.write("Compose E2E passed: login -> Gateway -> Browser Runtime -> HTTPS egress -> screenshot.\n");
 } finally {
