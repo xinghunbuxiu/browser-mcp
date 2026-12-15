@@ -18,6 +18,7 @@ const html = `<!doctype html>
     <button id="open-popup" type="button" onclick="window.open(&quot;/popup&quot;,&quot;_blank&quot;)">Open popup</button>
     <a id="open-target" href="/target" target="_blank">Open target blank</a>
     <p id="result" role="status">Not started</p>
+    <div role="list">${Array.from({ length: 40 }, (_, index) => "<div role=\"listitem\">Snapshot item " + (index + 1) + "</div>").join("")}</div>
     <div style="height:1600px"></div>
     <div id="below">Below the fold</div>
   </form>
