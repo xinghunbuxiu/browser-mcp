@@ -53,6 +53,21 @@ test("real browser navigation, structured actions and JPEG screenshot work end-t
     assert.equal(navigation.outcome, "success");
     assert.equal(navigation.screenshotAvailable, true);
 
+    const runtimePage = manager.sessions.get(session.sessionId).pages.values().next().value;
+    await runtimePage.waitForTimeout(250);
+    const diagnostics = manager.listDiagnostics(session.sessionId, { limit: 300 });
+    assert.ok(diagnostics.some(event => event.type === "console" && event.level === "info" && event.message.includes("diagnostic-ready")));
+    assert.ok(diagnostics.some(event => event.type === "console" && event.level === "warn" && event.message.includes("[redacted]")));
+    assert.ok(diagnostics.some(event => event.type === "pageerror" && event.message.includes("fixture page exception")));
+    assert.ok(diagnostics.some(event => event.type === "request" && event.url.endsWith("/api")));
+    assert.ok(diagnostics.some(event => event.type === "response" && event.status === 200));
+    assert.ok(diagnostics.some(event => event.type === "requestfailed" && event.url.endsWith("/abort")));
+    assert.ok(diagnostics.every(event => !event.url?.includes("?") && !event.url?.includes("#")));
+    assert.ok(!JSON.stringify(diagnostics).includes("should-not-leak"));
+    assert.ok(!JSON.stringify(diagnostics).includes("token=secret"));
+    assert.ok(manager.listDiagnostics(session.sessionId, { limit: 1 }).length <= 1);
+    assert.ok(manager.listDiagnostics(session.sessionId, { types: ["pageerror"] }).every(event => event.type === "pageerror"));
+
     const accessibility = await manager.accessibilitySnapshot(session.sessionId);
     assert.equal(accessibility.title, "Lixh Browser integration fixture");
     assert.match(accessibility.snapshot, /Email/);
