@@ -74,7 +74,7 @@ const NAVIGATION_TIMEOUT_MS = 30_000;
 const ACTION_TIMEOUT_MS = 10_000;
 const MAX_SELECTOR_LENGTH = 256;
 const MAX_INPUT_LENGTH = 2_048;
-const ARTIFACT_ROOT = resolve(process.env.LIXH_BROWSER_ARTIFACT_DIR ?? "./private-artifacts");
+const ARTIFACT_ROOT = resolve(process.env.LIXH_BROWSER_ARTIFACT_DIR ?? "./private-artifacts");\nconst ARTIFACT_RETENTION_MS = positiveIntegerSetting("LIXH_BROWSER_ARTIFACT_RETENTION_HOURS", 24) * 60 * 60 * 1000;
 
 export async function createDeviceContext(browser: Browser, profile: DeviceProfile): Promise<BrowserContext> {
   const descriptor = profile === "android" ? devices["Pixel 7"] : devices["iPhone 13"];
@@ -731,6 +731,28 @@ export class SessionManager {
     } finally {
       this.pendingCloses -= 1;
     }
+  }
+
+  async pruneArtifacts(now = Date.now()): Promise<number> {
+    let entries;
+    try {
+      entries = await readdir(this.artifactRoot, { withFileTypes: true });
+    } catch {
+      return 0;
+    }
+    let removed = 0;
+    for (const entry of entries) {
+      if (!entry.isDirectory() || !/^[0-9a-f-]{36}$/i.test(entry.name) || this.sessions.has(entry.name)) continue;
+      try {
+        const info = await stat(resolve(this.artifactRoot, entry.name));
+        if (now - info.mtimeMs < ARTIFACT_RETENTION_MS) continue;
+        await rm(resolve(this.artifactRoot, entry.name), { recursive: true, force: true });
+        removed += 1;
+      } catch {
+        // A concurrent artifact write or filesystem cleanup is retried on the next sweep.
+      }
+    }
+    return removed;
   }
 
   async readArtifactManifest(sessionId: string): Promise<Record<string, unknown> | undefined> {
