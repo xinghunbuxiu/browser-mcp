@@ -677,7 +677,7 @@ export class SessionManager {
       .map(event => ({ ...event }));
   }
 
-  async close(sessionId: string): Promise<{ closed: boolean; traceStored?: boolean }> {
+  async close(sessionId: string): Promise<{ closed: boolean; traceStored?: boolean; artifactsStored?: boolean }> {
     const session = this.sessions.get(sessionId);
     if (!session || session.closing) return { closed: false };
     session.closing = true;
@@ -692,34 +692,42 @@ export class SessionManager {
       try {
         await session.context.tracing.stop({ path: tracePath });
         traceStored = true;
+      } catch {
+        traceStored = false;
       } finally {
         await session.context.close().catch(() => undefined);
       }
-      const screenshots = (await readdir(session.artifactDirectory))
-        .filter(name => /^step-\d+\.png$/.test(name))
-        .sort((a, b) => Number(a.match(/\d+/)?.[0]) - Number(b.match(/\d+/)?.[0]));
-      const manifest = {
-        schemaVersion: 1,
-        sessionId,
-        profile: session.profile,
-        engine: session.engine,
-        createdAt: session.createdAt,
-        closedAt: new Date().toISOString(),
-        traceAvailable: traceStored,
-        events: session.events,
-        diagnostics: session.diagnostics,
-        screenshots: await Promise.all(screenshots.map(async name => ({
-          name,
-          sizeBytes: (await stat(resolve(session.artifactDirectory, name))).size
-        })))
-      };
-      await writeFile(resolve(session.artifactDirectory, "timeline.json"),
-        JSON.stringify({ schemaVersion: 1, sessionId, events: session.events }, null, 2),
-        { mode: 0o600 });
-      await writeFile(resolve(session.artifactDirectory, "manifest.json"),
-        JSON.stringify(manifest, null, 2),
-        { mode: 0o600 });
-      return { closed: true, traceStored };
+      let artifactsStored = false;
+      try {
+        const screenshots = (await readdir(session.artifactDirectory))
+          .filter(name => /^step-\d+\.png$/.test(name))
+          .sort((a, b) => Number(a.match(/\d+/)?.[0]) - Number(b.match(/\d+/)?.[0]));
+        const manifest = {
+          schemaVersion: 1,
+          sessionId,
+          profile: session.profile,
+          engine: session.engine,
+          createdAt: session.createdAt,
+          closedAt: new Date().toISOString(),
+          traceAvailable: traceStored,
+          events: session.events,
+          diagnostics: session.diagnostics,
+          screenshots: await Promise.all(screenshots.map(async name => ({
+            name,
+            sizeBytes: (await stat(resolve(session.artifactDirectory, name))).size
+          })))
+        };
+        await writeFile(resolve(session.artifactDirectory, "timeline.json"),
+          JSON.stringify({ schemaVersion: 1, sessionId, events: session.events }, null, 2),
+          { mode: 0o600 });
+        await writeFile(resolve(session.artifactDirectory, "manifest.json"),
+          JSON.stringify(manifest, null, 2),
+          { mode: 0o600 });
+        artifactsStored = true;
+      } catch {
+        artifactsStored = false;
+      }
+      return { closed: true, traceStored, artifactsStored };
     } finally {
       this.pendingCloses -= 1;
     }
