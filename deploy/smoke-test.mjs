@@ -312,4 +312,27 @@ try {
     "POST",
     sessionCookie
   ).catch(() => undefined);
+  const traceManifestResponse = await httpCall(
+    `/api/lixh-browser/sessions/${browserSessionId}/artifacts`,
+    "GET",
+    sessionCookie
+  );
+  if (traceManifestResponse.status !== 200) {
+    throw new Error(`Closed browser trace manifest request failed: ${traceManifestResponse.status}`);
+  }
+  const traceManifest = JSON.parse(traceManifestResponse.body.toString("utf8")).manifest;
+  if (traceManifest?.sessionId !== browserSessionId || !traceManifest.traceAvailable ||
+      !Array.isArray(traceManifest.events) || !Array.isArray(traceManifest.diagnostics)) {
+    throw new Error("Closed browser trace manifest is incomplete");
+  }
+  const traceZipResponse = await httpCall(
+    `/api/lixh-browser/sessions/${browserSessionId}/artifacts/trace.zip`,
+    "GET",
+    sessionCookie
+  );
+  if (traceZipResponse.status !== 200 ||
+      !String(traceZipResponse.headers["content-type"] ?? "").includes("application/zip") ||
+      traceZipResponse.body.subarray(0, 2).toString("ascii") !== "PK") {
+    throw new Error("Closed browser Playwright trace ZIP could not be downloaded");
+  }
 }
