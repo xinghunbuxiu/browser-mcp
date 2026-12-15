@@ -71,6 +71,25 @@ const sessionCookie = setCookie.map(value => value.split(";")[0]).find(value => 
 if (!sessionCookie) throw new Error("Gateway did not issue the Console session cookie");
 process.stdout.write("Gateway login passed.\n");
 
+const oauthQuery = new URLSearchParams({
+  response_type: "code",
+  client_id: "https://chatgpt.com/oauth/client.json",
+  redirect_uri: "https://chatgpt.com/connector_platform_oauth_redirect",
+  state: "lixh-compose-smoke-state-2026",
+  code_challenge: "A".repeat(43),
+  code_challenge_method: "S256",
+  scope: "offline_access browser.sessions.read browser.sessions.create browser.sessions.control browser.sessions.close",
+  resource: process.env.LIXH_BROWSER_RESOURCE_AUDIENCE
+});
+const authorization = await httpCall("/oauth/authorize?" + oauthQuery.toString(), "GET", sessionCookie);
+const authorizationHtml = authorization.body.toString("utf8");
+if (authorization.status !== 200 ||
+    !authorizationHtml.includes("Authorize application") ||
+    !authorizationHtml.includes("ChatGPT")) {
+  throw new Error(`ChatGPT OAuth metadata resolution failed: ${authorization.status} ${authorizationHtml.slice(0, 300)}`);
+}
+process.stdout.write("ChatGPT OAuth Client Metadata retrieval and consent page passed.\n");
+
 const created = await jsonRequest("/api/lixh-browser/sessions", "POST", sessionCookie, { profile: "android" });
 const browserSessionId = created.data.session?.sessionId;
 if (typeof browserSessionId !== "string") throw new Error("Browser Runtime did not create a session");
