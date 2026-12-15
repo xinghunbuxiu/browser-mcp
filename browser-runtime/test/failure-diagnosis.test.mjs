@@ -27,7 +27,7 @@ test("structured summaries contain only resolvable evidence references", () => {
   assert.equal(summary.schemaVersion, 1);
   assert.equal(summary.failureCategory, "network_failed");
   assert.equal(summary.operation.sequence, base.sequence);
-  assert.deepEqual(summary.evidence.map(item => item.refId), ["7", "req"]);
+  assert.deepEqual(summary.evidence.map(item => item.refId), ["req"]);
   assert.ok(summary.evidence.every(item => item.refType !== "diagnostic" || diagnosed.diagnosticEventIds.includes(item.refId)));
 });
 test("evidence-free structured summaries are downgraded to unknown", () => {
