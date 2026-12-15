@@ -210,7 +210,7 @@ export class SessionManager {
         };
         newPage.on("console", message => {
           const rawType = message.type();
-          const level = (["log", "info", "warn", "error", "debug"].includes(rawType) ? rawType : "log") as DiagnosticEvent["level"];
+          const level: NonNullable<DiagnosticEvent["level"]> = ["log", "info", "warn", "error", "debug"].includes(rawType) ? rawType as NonNullable<DiagnosticEvent["level"]> : "log";
           recordDiagnostic({ tabId, type: "console", level, message: safeDiagnosticText(message.text()) });
         });
         newPage.on("pageerror", error => {
@@ -654,6 +654,18 @@ export class SessionManager {
 
   listEvents(sessionId: string): TimelineEvent[] | undefined {
     return this.sessions.get(sessionId)?.events.map(event => ({ ...event }));
+  }
+
+  listDiagnostics(sessionId: string, options: { limit?: number; types?: string[] } = {}): DiagnosticEvent[] | undefined {
+    const session = this.sessions.get(sessionId);
+    if (!session) return undefined;
+    const limit = Math.min(Math.max(Number.isInteger(options.limit) ? options.limit! : 100, 1), MAX_DIAGNOSTIC_EVENTS);
+    const allowed = new Set(["console", "pageerror", "request", "response", "requestfailed"]);
+    const types = options.types?.filter(type => allowed.has(type));
+    return session.diagnostics
+      .filter(event => !types?.length || types.includes(event.type))
+      .slice(-limit)
+      .map(event => ({ ...event }));
   }
 
   async close(sessionId: string): Promise<{ closed: boolean; traceStored?: boolean }> {
