@@ -472,6 +472,7 @@ export class SessionManager {
     let outcome: TimelineEvent["outcome"] = "success";
     let errorMessage: string | undefined;
     let actionStage = "dispatch";
+    let failureErrorName: string | undefined;
     let selectorMatchCount: number | undefined;
     let elementVisible: boolean | undefined;
     let targetLocator: ReturnType<Page["locator"]> | undefined;
@@ -523,6 +524,7 @@ export class SessionManager {
       outcome = "failed";
       // Expose only the error class; Playwright messages may contain page data.
       const errorClass = error instanceof Error ? error.name : "UnknownError";
+      failureErrorName = errorClass;
       let safeDiagnostic = "";
       if ((actionStage === "click-readiness" || actionStage === "click-dispatch") && targetLocator) {
         try {
@@ -573,7 +575,7 @@ export class SessionManager {
       screenshotAvailable: false,
       ...(errorMessage ? { error: errorMessage, failureContext: {
         stage: actionStage,
-        ...(errorMessage.match(/\((TimeoutError|Error|\w+Error)/)?.[1] ? { errorName: errorMessage.match(/\((TimeoutError|Error|\w+Error)/)?.[1] } : {}),
+        ...(failureErrorName ? { errorName: failureErrorName } : {}),
         ...(selectorMatchCount === undefined ? {} : { selectorMatchCount }),
         ...(elementVisible === undefined ? {} : { elementVisible })
       } } : {})
