@@ -1,0 +1,56 @@
+import assert from "node:assert/strict";
+import { createServer } from "node:http";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { once } from "node:events";
+import test from "node:test";
+import { SessionManager } from "../dist/session-manager.js";
+
+test("closing a session drains an in-flight navigation before stopping its trace", { timeout: 120_000 }, async () => {
+  let signalRequest;
+  const requestStarted = new Promise(resolve => { signalRequest = resolve; });
+  let releaseResponse;
+  const responseGate = new Promise(resolve => { releaseResponse = resolve; });
+  const server = createServer(async (_req, res) => {
+    signalRequest();
+    await responseGate;
+    res.writeHead(200, { "content-type": "text/html" });
+    res.end("<!doctype html><title>drain probe</title><p>completed</p>");
+  });
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  const address = server.address();
+  if (!address || typeof address === "string") throw new Error("test server did not bind");
+  const artifactRoot = await mkdtemp(join(tmpdir(), "lixh-session-drain-"));
+  const manager = new SessionManager(
+    async input => ({ ok: true, url: new URL(input) }),
+    undefined,
+    artifactRoot
+  );
+  try {
+    const session = await manager.create("android");
+    const navigation = manager.navigate(session.sessionId, `http://127.0.0.1:${address.port}/slow`);
+    await requestStarted;
+
+    let closeFinished = false;
+    const closing = manager.close(session.sessionId).then(result => {
+      closeFinished = true;
+      return result;
+    });
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(closeFinished, false, "close must wait while an operation owns the BrowserContext");
+
+    releaseResponse();
+    const event = await navigation;
+    assert.equal(event.outcome, "success");
+    const result = await closing;
+    assert.equal(result.closed, true);
+    assert.equal(manager.get(session.sessionId), undefined);
+  } finally {
+    releaseResponse();
+    await manager.shutdown();
+    await new Promise(resolve => server.close(resolve));
+    await rm(artifactRoot, { recursive: true, force: true });
+  }
+});
