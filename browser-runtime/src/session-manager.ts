@@ -784,6 +784,16 @@ export class SessionManager {
     }
   }
 
+  async deleteArtifacts(sessionId: string): Promise<boolean> {
+    if (!/^[0-9a-f-]{36}$/i.test(sessionId) || this.sessions.has(sessionId)) return false;
+    try {
+      await rm(resolve(this.artifactRoot, sessionId), { recursive: true, force: true });
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
   get(sessionId: string): SessionSummary | undefined {
     const session = this.sessions.get(sessionId);
     if (!session) return undefined;

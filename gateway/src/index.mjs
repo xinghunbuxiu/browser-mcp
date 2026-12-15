@@ -72,6 +72,7 @@ function protectedResourceMetadataPath() {
   } catch { return null; }
 }
 function requiredBrowserScope(method, pathname) {
+  if (pathname === "/api/lixh-browser/archives" && method === "GET") return oauthScope.sessionsRead;
   if (pathname === "/api/lixh-browser/sessions") {
     if (method === "GET") return oauthScope.sessionsRead;
     if (method === "POST") return oauthScope.sessionsCreate;
@@ -605,6 +606,65 @@ const server = createServer(async (req, res) => {
     } finally {
       client?.release();
     }
+  }
+
+  if (req.method === "GET" && url.pathname === "/api/lixh-browser/archives") {
+    const requestedPage = Number(url.searchParams.get("page") ?? 1);
+    const requestedPageSize = Number(url.searchParams.get("pageSize") ?? 20);
+    const page = Number.isInteger(requestedPage) ? Math.max(1, requestedPage) : 1;
+    const pageSize = Number.isInteger(requestedPageSize) ? Math.min(Math.max(requestedPageSize, 1), 50) : 20;
+    try {
+      const rows = await database.pool.query(
+        `SELECT worker_session_id AS "sessionId", profile, closed_at AS "closedAt"
+         FROM browser_session_ownership
+         WHERE user_id = $1 AND lifecycle_state = 'closed' AND closed_at IS NOT NULL
+         ORDER BY closed_at DESC, worker_session_id DESC
+         LIMIT $2 OFFSET $3`,
+        [user.id, pageSize + 1, (page - 1) * pageSize]
+      );
+      const hasMore = rows.rows.length > pageSize;
+      const candidates = rows.rows.slice(0, pageSize);
+      const retentionHours = Number(process.env.LIXH_BROWSER_ARTIFACT_RETENTION_HOURS ?? 24);
+      const retentionMs = (Number.isFinite(retentionHours) && retentionHours > 0 ? retentionHours : 24) * 60 * 60 * 1000;
+      const archives = [];
+      for (const row of candidates) {
+        const result = await callWorker(`/v1/sessions/${row.sessionId}/artifacts`, "GET");
+        const manifest = result.status === 200 ? result.data?.manifest : null;
+        if (!manifest || manifest.sessionId !== row.sessionId || typeof manifest.closedAt !== "string") continue;
+        const closedAt = new Date(manifest.closedAt);
+        if (!Number.isFinite(closedAt.getTime())) continue;
+        const expiresAt = new Date(closedAt.getTime() + retentionMs);
+        if (expiresAt.getTime() <= Date.now()) continue;
+        archives.push({
+          sessionId: row.sessionId,
+          profile: row.profile,
+          closedAt: closedAt.toISOString(),
+          expiresAt: expiresAt.toISOString(),
+          eventCount: Array.isArray(manifest.events) ? manifest.events.length : 0,
+          diagnosticCount: Array.isArray(manifest.diagnostics) ? manifest.diagnostics.length : 0,
+          screenshotCount: Array.isArray(manifest.screenshots) ? manifest.screenshots.length : 0,
+          traceAvailable: manifest.traceAvailable === true
+        });
+      }
+      return json(res, 200, { archives, page, pageSize, hasMore });
+    } catch (error) { return json(res, 502, { error: error.message }); }
+  }
+
+  const archiveDeleteMatch = url.pathname.match(/^\/api\/lixh-browser\/archives\/([0-9a-f-]{36})$/i);
+  if (req.method === "DELETE" && archiveDeleteMatch) {
+    const sessionId = archiveDeleteMatch[1];
+    try {
+      const ownership = await database.pool.query(
+        "SELECT 1 FROM browser_session_ownership WHERE worker_session_id = $1 AND user_id = $2 AND lifecycle_state = 'closed'",
+        [sessionId, user.id]
+      );
+      if (!ownership.rowCount) return json(res, 404, { error: "archive not found" });
+      const result = await callWorker(`/v1/sessions/${sessionId}/artifacts`, "DELETE");
+      if (result.status < 200 || result.status >= 300) {
+        return json(res, result.status >= 400 ? result.status : 502, result.data);
+      }
+      return json(res, 200, { deleted: true, sessionId });
+    } catch (error) { return json(res, 502, { error: error.message }); }
   }
 
   if (req.method === "GET" && url.pathname === "/api/lixh-browser/sessions") {

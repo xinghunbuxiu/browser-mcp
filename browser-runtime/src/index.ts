@@ -190,6 +190,11 @@ const server = createServer(async (req, res) => {
   }
 
   const artifactsMatch = url.pathname.match(/^\/v1\/sessions\/([0-9a-f-]{36})\/artifacts(?:\/([a-zA-Z0-9._-]+))?$/i);
+  if (req.method === "DELETE" && artifactsMatch && !artifactsMatch[2]) {
+    const deleted = await manager.deleteArtifacts(artifactsMatch[1]!);
+    send(res, deleted ? 200 : 409, deleted ? { deleted: true } : { error: "artifacts cannot be deleted while the session is active" });
+    return;
+  }
   if (req.method === "GET" && artifactsMatch) {
     const sessionId = artifactsMatch[1]!;
     const artifactName = artifactsMatch[2];

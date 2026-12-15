@@ -54,10 +54,16 @@ test("gateway authenticates users, proxies owned sessions and protects Worker to
     if (url.pathname.endsWith("/tabs/423e4567-e89b-42d3-a456-426614174000/activate")) { res.writeHead(404).end(JSON.stringify({ error: "tab not found" })); return; }
     if (url.pathname.includes("/tabs/") && url.pathname.endsWith("/activate")) { res.end(JSON.stringify({ tabs: [] })); return; }
     if (url.pathname.includes("/tabs/") && url.pathname.endsWith("/close")) { res.end(JSON.stringify({ tabs: [] })); return; }
+    if (url.pathname.endsWith("/artifacts") && req.method === "DELETE") {
+      const sessionId = url.pathname.split("/")[3];
+      workerClosedSessions.delete(sessionId);
+      res.end(JSON.stringify({ deleted: true }));
+      return;
+    }
     if (url.pathname.endsWith("/artifacts")) {
       const sessionId = url.pathname.split("/")[3];
       if (!workerClosedSessions.has(sessionId)) { res.writeHead(404).end(JSON.stringify({ error: "trace artifacts not found" })); return; }
-      res.end(JSON.stringify({ manifest: { schemaVersion: 1, sessionId, traceAvailable: true, events: [], screenshots: [] } }));
+      res.end(JSON.stringify({ manifest: { schemaVersion: 1, sessionId, profile: "android", createdAt: new Date(Date.now() - 60_000).toISOString(), closedAt: new Date().toISOString(), traceAvailable: true, events: [], diagnostics: [], screenshots: [] } }));
       return;
     }
     if (url.pathname.endsWith("/artifacts/trace.zip")) {
@@ -441,6 +447,11 @@ test("gateway authenticates users, proxies owned sessions and protects Worker to
   const traceManifestResponse = await fetch(base + "/api/lixh-browser/sessions/" + consoleSessionId + "/artifacts", { headers });
   assert.equal(traceManifestResponse.status, 200, "the owner can read the archived trace manifest after close");
   assert.equal((await traceManifestResponse.json()).manifest.sessionId, consoleSessionId);
+  const archivesResponse = await fetch(base + "/api/lixh-browser/archives?page=1&pageSize=10", { headers });
+  assert.equal(archivesResponse.status, 200);
+  const archivesPage = await archivesResponse.json();
+  assert.ok(archivesPage.archives.some(archive => archive.sessionId === consoleSessionId));
+  assert.equal(archivesPage.archives.find(archive => archive.sessionId === consoleSessionId).traceAvailable, true);
   const traceZipResponse = await fetch(base + "/api/lixh-browser/sessions/" + consoleSessionId + "/artifacts/trace.zip", { headers });
   assert.equal(traceZipResponse.status, 200);
   assert.match(traceZipResponse.headers.get("content-type"), /application\/zip/);
@@ -475,12 +486,20 @@ test("gateway authenticates users, proxies owned sessions and protects Worker to
   assert.equal(bobLogin.status, 200);
   const bobCookie = bobLogin.headers.get("set-cookie").split(";")[0];
   const bobHeaders = { cookie: bobCookie, origin, "content-type": "application/json" };
+  const bobArchives = await fetch(base + "/api/lixh-browser/archives", { headers: bobHeaders });
+  assert.equal(bobArchives.status, 200);
+  assert.equal((await bobArchives.json()).archives.length, 0, "archive listing must be scoped to the authenticated owner");
   const bobTrace = await fetch(base + "/api/lixh-browser/sessions/" + consoleSessionId + "/artifacts/trace.zip", { headers: bobHeaders });
   assert.equal(bobTrace.status, 404, "trace artifacts must remain inaccessible to other users");
   const bobSessions = await fetch(base + "/api/lixh-browser/sessions", { headers: bobHeaders });
   assert.equal((await bobSessions.json()).sessions.length, 0, "a new user must not see another user's browser sessions");
   const bobCrossUserSession = await fetch(base + "/api/lixh-browser/sessions/123e4567-e89b-42d3-a456-426614174000/events", { headers: bobHeaders });
   assert.equal(bobCrossUserSession.status, 404, "cross-user session access must be indistinguishable from a missing session");
+  const deleteArchive = await fetch(base + "/api/lixh-browser/archives/" + consoleSessionId, { method: "DELETE", headers });
+  assert.equal(deleteArchive.status, 200);
+  assert.equal((await deleteArchive.json()).deleted, true);
+  const archivesAfterDelete = await fetch(base + "/api/lixh-browser/archives", { headers });
+  assert.equal((await archivesAfterDelete.json()).archives.length, 0, "deleted artifact directories must disappear from archive history");
   const bobAdminList = await fetch(base + "/api/admin/users", { headers: bobHeaders });
   assert.equal(bobAdminList.status, 403, "ordinary users must not access administrator APIs");
   const disableBob = await fetch(base + "/api/admin/users/" + bob.id + "/status", {
