@@ -117,8 +117,8 @@ test("real browser navigation, structured actions and JPEG screenshot work end-t
     }
 
     const events = manager.listEvents(session.sessionId);
-    assert.equal(events?.length, 14);
-    assert.deepEqual(events?.slice(4).map(event => event.action), actions.map(action => action.type));
+    assert.equal(events?.length, 16);
+    assert.deepEqual(events?.slice(-actions.length).map(event => event.action), actions.map(action => action.type));
 
     const screenshot = await manager.screenshot(session.sessionId);
     assert.ok(screenshot.length > 4);
