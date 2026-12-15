@@ -105,6 +105,22 @@ export function registerBrowserTools(server, gateway, token, authChallenge) {
     { session_id: sessionId }, "browser.sessions.read",
     ({ session_id }) => call(`${sessionPath(session_id)}/events`));
 
+  registerTool("lixh_browser_diagnostics",
+    "Read bounded, redacted browser console, page error and network diagnostics for one of your active sessions. URLs omit query strings and fragments; request and response bodies and headers are never collected.",
+    {
+      session_id: sessionId,
+      limit: z.number().int().min(1).max(300).optional(),
+      types: z.array(z.enum(["console", "pageerror", "request", "response", "requestfailed"])).max(5).optional()
+    },
+    "browser.sessions.read",
+    ({ session_id, limit, types }) => {
+      const query = new URLSearchParams();
+      if (limit !== undefined) query.set("limit", String(limit));
+      for (const type of types ?? []) query.append("type", type);
+      const suffix = query.size ? `?${query.toString()}` : "";
+      return call(`${sessionPath(session_id)}/diagnostics${suffix}`);
+    });
+
   registerTool("lixh_browser_snapshot",
     "Read a bounded accessibility snapshot of the active page. Returns semantic roles, accessible names and page structure without executing page scripts.",
     { session_id: sessionId, max_chars: z.number().int().min(1000).max(20000).optional() }, "browser.sessions.read",
