@@ -3,6 +3,11 @@ import { createServer, type IncomingMessage, type ServerResponse } from "node:ht
 import { SessionManager, type DeviceProfile } from "./session-manager.js";
 
 const manager = new SessionManager();
+void manager.pruneArtifacts().catch(() => undefined);
+const artifactCleanupInterval = setInterval(() => {
+  void manager.pruneArtifacts().catch(() => undefined);
+}, 15 * 60 * 1000);
+artifactCleanupInterval.unref();
 const workerInstanceId = randomUUID();
 const token = process.env.LIXH_BROWSER_WORKER_TOKEN;
 const port = Number(process.env.PORT ?? 4318);
