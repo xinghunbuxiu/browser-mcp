@@ -218,7 +218,7 @@ async function callSessionWorker(sessionId, path, method, body) {
   }
   return result;
 }
-async function callWorkerImage(path) {
+async function callWorkerImage(path, timeoutMs = 10_000) {
   const response = await fetch(workerUrl + path, {
     method: "GET",
     headers: { authorization: `Bearer ${workerToken}` },
@@ -716,7 +716,7 @@ const server = createServer(async (req, res) => {
         const artifactPath = session.suffix === "artifacts"
           ? `/v1/sessions/${session.id}/artifacts`
           : `/v1/sessions/${session.id}/artifacts/${session.suffix.slice("artifacts/".length)}`;
-        const result = await callWorkerImage(artifactPath);
+        const result = await callWorkerImage(artifactPath, 60_000);
         if (!Buffer.isBuffer(result.data)) return json(res, result.status, result.data);
         const name = session.suffix.slice("artifacts/".length);
         res.writeHead(200, {
