@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { mkdir, rm } from "node:fs/promises";
 import { resolve } from "node:path";
-import { chromium, devices, webkit, type Browser, type BrowserContext, type Page } from "playwright";
+import { chromium, devices, webkit, type Browser, type BrowserContext, type Page, type Request } from "playwright";
 import { validateExternalUrl } from "./safe-url.js";
 
 export type DeviceProfile = "android" | "iphone";
@@ -13,6 +13,19 @@ export type SessionSummary = {
   createdAt: string;
 };
 export type TabSummary = { tabId: string; url: string; title: string; active: boolean };
+export type DiagnosticEvent = {
+  eventId: string;
+  occurredAt: string;
+  tabId: string;
+  type: "console" | "pageerror" | "request" | "response" | "requestfailed";
+  level?: "log" | "info" | "warn" | "error" | "debug";
+  message?: string;
+  method?: string;
+  url?: string;
+  status?: number;
+  durationMs?: number;
+  failure?: string;
+};
 export type TimelineEvent = {
   sequence: number;
   occurredAt: string;
@@ -53,7 +66,7 @@ function positiveIntegerSetting(name: string, fallback: number): number {
 }
 const MAX_ACTIVE_SESSIONS = positiveIntegerSetting("LIXH_BROWSER_WORKER_MAX_SESSIONS", 8);
 const MAX_TABS_PER_SESSION = positiveIntegerSetting("LIXH_BROWSER_MAX_TABS_PER_SESSION", 5);
-const MAX_TIMELINE_EVENTS = 500;
+const MAX_TIMELINE_EVENTS = 500;\nconst MAX_DIAGNOSTIC_EVENTS = 300;\nconst MAX_DIAGNOSTIC_TEXT = 500;
 const NAVIGATION_TIMEOUT_MS = 30_000;
 const ACTION_TIMEOUT_MS = 10_000;
 const MAX_SELECTOR_LENGTH = 256;
@@ -64,6 +77,13 @@ export async function createDeviceContext(browser: Browser, profile: DeviceProfi
   const descriptor = profile === "android" ? devices["Pixel 7"] : devices["iPhone 13"];
   if (!descriptor) throw new Error(`Playwright device descriptor missing for ${profile}`);
   return browser.newContext({ ...descriptor, acceptDownloads: false, serviceWorkers: "block" });
+}
+
+function safeDiagnosticText(input: string): string {
+  return input
+    .replace(/https?:\\/\\/[^\\s"'<>]+/g, value => safeUrlLabel(value))
+    .replace(/((?:token|password|secret|authorization|cookie)\\s*[:=]\\s*)[^\\s,;]+/gi, "$1[redacted]")
+    .slice(0, MAX_DIAGNOSTIC_TEXT);
 }
 
 function safeUrlLabel(input: string): string {
@@ -151,7 +171,7 @@ export class SessionManager {
       const activePageId = { value: "" };
       const documentVersions = new Map<string, number>();
       const elementReferences = new Map<string, { pageId: string; documentVersion: number; attribute: string; value: string; tag: string; role: string; name: string }>();
-      const snapshotIds = new Map<string, string>();
+      const snapshotIds = new Map<string, string>();\n      const diagnostics: DiagnosticEvent[] = [];\n      const requestStartedAt = new WeakMap<Request, number>();\n      const recordDiagnostic = (event: Omit<DiagnosticEvent, "eventId" | "occurredAt">) => {\n        diagnostics.push({ eventId: randomUUID(), occurredAt: new Date().toISOString(), ...event });\n        if (diagnostics.length > MAX_DIAGNOSTIC_EVENTS) diagnostics.shift();\n      };
       const sessionReferencesDelete = (tabId: string) => {
         for (const [id, reference] of elementReferences) if (reference.pageId === tabId) elementReferences.delete(id);
         snapshotIds.delete(tabId);
@@ -179,6 +199,36 @@ export class SessionManager {
           documentVersions.delete(tabId);
           if (activePageId.value === tabId) activePageId.value = [...pages.keys()].at(-1) ?? "";
         };
+        newPage.on("console", message => {
+          const rawType = message.type();
+          const level = (["log", "info", "warn", "error", "debug"].includes(rawType) ? rawType : "log") as DiagnosticEvent["level"];
+          recordDiagnostic({ tabId, type: "console", level, message: safeDiagnosticText(message.text()) });
+        });
+        newPage.on("pageerror", error => {
+          recordDiagnostic({ tabId, type: "pageerror", level: "error", message: safeDiagnosticText(error.message) });
+        });
+        newPage.on("request", request => {
+          requestStartedAt.set(request, Date.now());
+          recordDiagnostic({ tabId, type: "request", method: request.method().slice(0, 16), url: safeUrlLabel(request.url()) });
+        });
+        newPage.on("response", response => {
+          const request = response.request();
+          const startedAt = requestStartedAt.get(request);
+          recordDiagnostic({
+            tabId, type: "response", method: request.method().slice(0, 16),
+            url: safeUrlLabel(request.url()), status: response.status(),
+            ...(startedAt === undefined ? {} : { durationMs: Math.max(0, Date.now() - startedAt) })
+          });
+        });
+        newPage.on("requestfailed", request => {
+          const startedAt = requestStartedAt.get(request);
+          recordDiagnostic({
+            tabId, type: "requestfailed", method: request.method().slice(0, 16),
+            url: safeUrlLabel(request.url()),
+            ...(startedAt === undefined ? {} : { durationMs: Math.max(0, Date.now() - startedAt) }),
+            ...(request.failure()?.errorText ? { failure: safeDiagnosticText(request.failure()!.errorText) } : {})
+          });
+        });
         newPage.on("close", removePage);
         newPage.on("crash", () => {
           // A crashed page must not remain selectable as the active tab.
@@ -195,7 +245,7 @@ export class SessionManager {
         sessionId, profile, engine, browserVersion: browser.version(), createdAt: new Date().toISOString()
       };
       this.sessions.set(sessionId, {
-        ...summary, browser, context, pages, pageIds, activePageId, registerPage, artifactDirectory, events: [], sequence: 0, closing: false, activeOperations: 0, pendingTabs: 0, documentVersions, elementReferences, snapshotIds
+        ...summary, browser, context, pages, pageIds, activePageId, registerPage, artifactDirectory, events: [], diagnostics, sequence: 0, closing: false, activeOperations: 0, pendingTabs: 0, documentVersions, elementReferences, snapshotIds
       });
       return summary;
     } catch (error) {
