@@ -20,7 +20,7 @@ Diagnostics deliberately do not collect request or response bodies, headers, coo
 
 ## Bounds and API
 
-- The Runtime retains at most 300 diagnostic events per active session in a ring buffer.
+- The Runtime retains at most 300 diagnostic events per active session in a ring buffer and accepts at most 60 diagnostic events per second per session; excess events in that one-second window are dropped.
 - Console and network events share this bounded buffer; oldest events are evicted first.
 - `GET /v1/sessions/:sessionId/diagnostics?limit=100&type=request&type=response` returns at most 300 events.
 - Supported types: `console`, `pageerror`, `request`, `response`, `requestfailed`.
