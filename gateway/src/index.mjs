@@ -203,7 +203,7 @@ async function callSessionWorker(sessionId, path, method, body) {
   // A missing tab is not a missing session. Only the Worker session-level
   // 404 is authoritative enough to revoke the Gateway ownership record.
   if (result.status === 404 && result.data?.error === "session not found") {
-    await database.pool.query("UPDATE browser_session_ownership SET closed_at = now() WHERE worker_session_id = $1 AND closed_at IS NULL", [sessionId]);
+    await database.pool.query("UPDATE browser_session_ownership SET lifecycle_state = 'lost', lost_at = COALESCE(lost_at, now()) WHERE worker_session_id = $1 AND lifecycle_state = 'active'", [sessionId]);
     screenshotLastCapture.delete(sessionId);
   }
   return result;
@@ -504,15 +504,18 @@ const server = createServer(async (req, res) => {
       const result = await callWorker("/v1/sessions", "POST", { profile: body.profile });
       if (result.status >= 200 && result.status < 300 && result.data.session?.sessionId) {
         const id = result.data.session.sessionId;
+        const workerInstanceId = result.data.workerInstanceId;
+        if (typeof workerInstanceId !== "string" || !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(workerInstanceId)) {
+          await callWorker(`/v1/sessions/${id}/close`, "POST");
+          return json(res, 502, { error: "worker returned an invalid process incarnation" });
+        }
         const persisted = await database.pool.query(
-          `INSERT INTO browser_session_ownership (worker_session_id, user_id, profile, created_at)
-           VALUES ($1, $2, $3, COALESCE($4::timestamptz, now()))
-           ON CONFLICT (worker_session_id) DO UPDATE
-             SET user_id = EXCLUDED.user_id, profile = EXCLUDED.profile,
-                 created_at = EXCLUDED.created_at, closed_at = NULL
-             WHERE browser_session_ownership.closed_at IS NOT NULL
+          `INSERT INTO browser_session_ownership
+             (worker_session_id, user_id, profile, created_at, lifecycle_state, worker_instance_id, last_activity_at)
+           VALUES ($1, $2, $3, COALESCE($4::timestamptz, now()), 'active', $5, now())
+           ON CONFLICT (worker_session_id) DO NOTHING
            RETURNING worker_session_id`,
-          [id, user.id, body.profile, result.data.session.createdAt ?? null]
+          [id, user.id, body.profile, result.data.session.createdAt ?? null, workerInstanceId]
         );
         if (!persisted.rowCount) {
           await callWorker(`/v1/sessions/${id}/close`, "POST");
@@ -529,14 +532,27 @@ const server = createServer(async (req, res) => {
       if (inventory.status !== 200 || !Array.isArray(inventory.data.sessions)) {
         return json(res, inventory.status >= 400 ? inventory.status : 502, inventory.data);
       }
-      const activeIds = new Set(inventory.data.sessions.map(session => session?.sessionId).filter(id => typeof id === "string"));
+      const workerInstanceId = inventory.data.workerInstanceId;
+      if (typeof workerInstanceId !== "string" || !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(workerInstanceId)) {
+        return json(res, 502, { error: "worker returned an invalid process incarnation" });
+      }
+      const activeIds = new Set(inventory.data.sessions.map(session => session?.sessionId)
+        .filter(id => typeof id === "string" && /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(id)));
       const stale = await database.pool.query(
-        "UPDATE browser_session_ownership SET closed_at = now() WHERE closed_at IS NULL AND NOT (worker_session_id = ANY($1::uuid[])) RETURNING worker_session_id",
-        [[...activeIds]]
+        `UPDATE browser_session_ownership
+         SET lifecycle_state = 'lost', lost_at = COALESCE(lost_at, now())
+         WHERE lifecycle_state = 'active'
+           AND (worker_instance_id IS DISTINCT FROM $1::uuid OR NOT (worker_session_id = ANY($2::uuid[])))
+         RETURNING worker_session_id`,
+        [workerInstanceId, [...activeIds]]
       );
       for (const row of stale.rows) screenshotLastCapture.delete(row.worker_session_id);
       const owned = await database.pool.query(
-        "SELECT worker_session_id AS \"sessionId\", profile, created_at AS \"createdAt\" FROM browser_session_ownership WHERE user_id = $1 AND closed_at IS NULL ORDER BY created_at DESC",
+        `SELECT worker_session_id AS "sessionId", profile, created_at AS "createdAt",
+                lifecycle_state AS status, lost_at AS "lostAt"
+         FROM browser_session_ownership
+         WHERE user_id = $1 AND lifecycle_state IN ('active', 'lost', 'expired')
+         ORDER BY created_at DESC`,
         [user.id]
       );
       return json(res, 200, { sessions: owned.rows });
@@ -546,7 +562,7 @@ const server = createServer(async (req, res) => {
   const screenshotMatch = url.pathname.match(/^\/api\/lixh-browser\/sessions\/([0-9a-f-]{36})\/screenshot$/i);
   if (req.method === "GET" && screenshotMatch) {
     const id = screenshotMatch[1];
-    const ownership = await database.pool.query("SELECT 1 FROM browser_session_ownership WHERE worker_session_id = $1 AND user_id = $2 AND closed_at IS NULL", [id, user.id]);
+    const ownership = await database.pool.query("SELECT 1 FROM browser_session_ownership WHERE worker_session_id = $1 AND user_id = $2 AND lifecycle_state = 'active'", [id, user.id]);
     if (!ownership.rowCount) return json(res, 404, { error: "session not found" });
     const lastCapture = screenshotLastCapture.get(id) ?? 0;
     if (Date.now() - lastCapture < 700) return json(res, 429, { error: "screenshot rate limit exceeded" });
@@ -554,7 +570,7 @@ const server = createServer(async (req, res) => {
     try {
       const result = await callWorkerImage(`/v1/sessions/${id}/screenshot`);
       if (result.status === 404 && result.data?.error === "session not found") {
-        await database.pool.query("UPDATE browser_session_ownership SET closed_at = now() WHERE worker_session_id = $1 AND closed_at IS NULL", [id]);
+        await database.pool.query("UPDATE browser_session_ownership SET closed_at = now() WHERE worker_session_id = $1 AND lifecycle_state = 'active'", [id]);
         screenshotLastCapture.delete(id);
       }
       if (Buffer.isBuffer(result.data)) {
@@ -569,7 +585,7 @@ const server = createServer(async (req, res) => {
   const tabMatch = url.pathname.match(/^\/api\/lixh-browser\/sessions\/([0-9a-f-]{36})\/tabs\/([0-9a-f-]{36})\/(activate|close)$/i);
   if (tabsMatch || tabMatch) {
     const id = (tabsMatch ?? tabMatch)[1];
-    const ownership = await database.pool.query("SELECT 1 FROM browser_session_ownership WHERE worker_session_id = $1 AND user_id = $2 AND closed_at IS NULL", [id, user.id]);
+    const ownership = await database.pool.query("SELECT 1 FROM browser_session_ownership WHERE worker_session_id = $1 AND user_id = $2 AND lifecycle_state = 'active'", [id, user.id]);
     if (!ownership.rowCount) return json(res, 404, { error: "session not found" });
     try {
       if (tabsMatch && req.method === "GET") { const result = await callSessionWorker(id, `/v1/sessions/${id}/tabs`, "GET"); return json(res, result.status, result.data); }
@@ -579,7 +595,7 @@ const server = createServer(async (req, res) => {
   }
   const session = sessionIdFrom(url.pathname);
   if (session) {
-    const ownership = await database.pool.query("SELECT 1 FROM browser_session_ownership WHERE worker_session_id = $1 AND user_id = $2 AND closed_at IS NULL", [session.id, user.id]);
+    const ownership = await database.pool.query("SELECT 1 FROM browser_session_ownership WHERE worker_session_id = $1 AND user_id = $2 AND lifecycle_state = 'active'", [session.id, user.id]);
     if (!ownership.rowCount) return json(res, 404, { error: "session not found" });
     try {
       if (!session.suffix && req.method === "POST") {
@@ -603,7 +619,7 @@ const server = createServer(async (req, res) => {
       if (session.suffix === "close" && req.method === "POST") {
         const result = await callSessionWorker(session.id, `/v1/sessions/${session.id}/close`, "POST");
         if (result.status >= 200 && result.status < 300) {
-          await database.pool.query("UPDATE browser_session_ownership SET closed_at = now() WHERE worker_session_id = $1 AND user_id = $2 AND closed_at IS NULL", [session.id, user.id]);
+          await database.pool.query("UPDATE browser_session_ownership SET closed_at = now() WHERE worker_session_id = $1 AND user_id = $2 AND lifecycle_state = 'active'", [session.id, user.id]);
           screenshotLastCapture.delete(session.id);
         }
         return json(res, result.status, result.data);
