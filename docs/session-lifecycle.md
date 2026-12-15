@@ -68,6 +68,24 @@ TTL values are configuration, not scattered constants:
 7. User A cannot read, control, close or infer the existence of User B's sessions.
 8. Idle and absolute TTL expiration are tested with an injected clock, not wall-clock sleeps.
 
-## Current implementation gap
+## Implementation status
 
-The current Gateway stores owner/profile/created/closed timestamps and reconciles missing Runtime sessions by setting `closed_at`. Runtime sessions exist only in an in-memory `Map`. Therefore, the current implementation cannot distinguish an explicit close from a process-loss event and has no Runtime incarnation or TTL semantics. This document defines the target contract; it does not claim these behaviors are implemented.
+Implemented:
+
+- Runtime generates a fresh UUID process incarnation at startup and returns it with authenticated session inventory and session creation responses.
+- Gateway persists `lifecycle_state`, `worker_instance_id`, `last_activity_at`, `lost_at` and `expired_at`.
+- Existing open records are migrated to `lost`, because their live Runtime ownership cannot be proven during upgrade.
+- Successful inventory reconciliation marks sessions `lost` when the process incarnation changes or the session is absent.
+- Runtime inventory failures do not mutate durable session state.
+- Lost sessions remain visible in the Gateway session list, but browser operation endpoints require `active`.
+- Runtime 404 responses for a missing session transition it to `lost`; explicit user/admin closure transitions it to `closed`.
+- Console startup restores only an `active` session and explains when a prior session was lost.
+
+Not implemented yet:
+
+- Idle and absolute TTL enforcement, configurable capacity policy and cleanup scheduling.
+- Multi-worker routing and per-worker session reconciliation. The current deployment contract remains one configured Runtime endpoint.
+- Durable browser profile storage or BrowserContext recovery. A Runtime restart still loses all live contexts.
+- A Console history view for closed/expired/lost sessions beyond the startup notice.
+
+The lifecycle implementation is therefore a safe loss-detection baseline, not a browser-context persistence or production-readiness claim.
