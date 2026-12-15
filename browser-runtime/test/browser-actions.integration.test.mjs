@@ -58,11 +58,33 @@ test("real browser navigation, structured actions and JPEG screenshot work end-t
     assert.match(accessibility.snapshot, /Email/);
     assert.match(accessibility.snapshot, /Continue/);
     assert.equal(accessibility.truncated, false);
+    const emailReference = accessibility.references.find(reference => reference.name === "Email");
+    const continueReference = accessibility.references.find(reference => reference.name === "Continue");
+    assert.ok(emailReference, "snapshot should expose the Email input reference");
+    assert.ok(continueReference, "snapshot should expose the Continue button reference");
+
+    const fillByReference = await manager.executeAction(session.sessionId, {
+      type: "fill_ref", ref_id: emailReference.id, snapshot_id: accessibility.snapshotId, value: "ref@example.invalid"
+    });
+    assert.equal(fillByReference.outcome, "success");
+    const clickByReference = await manager.executeAction(session.sessionId, {
+      type: "click_ref", ref_id: continueReference.id, snapshot_id: accessibility.snapshotId
+    });
+    assert.equal(clickByReference.outcome, "success");
+    const afterReferenceActions = await manager.accessibilitySnapshot(session.sessionId);
+    assert.match(afterReferenceActions.snapshot, /continued/);
+
     const boundedAccessibility = await manager.accessibilitySnapshot(session.sessionId, 1000);
     assert.ok(boundedAccessibility.snapshot.length <= 1000);
     assert.equal(boundedAccessibility.truncated, true);
 
     const secondNavigation = await manager.navigate(session.sessionId, fixtureUrl + "second");
+    await assert.rejects(
+      manager.executeAction(session.sessionId, {
+        type: "click_ref", ref_id: continueReference.id, snapshot_id: accessibility.snapshotId
+      }),
+      /stale element reference/
+    );
     assert.equal(secondNavigation.outcome, "success");
     const back = await manager.traverseHistory(session.sessionId, "back");
     assert.equal(back.outcome, "success");
