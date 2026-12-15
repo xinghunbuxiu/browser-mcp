@@ -22,6 +22,19 @@ const cookieName = "lixh_browser_console";
 const loginAttemptTtlMs = 10 * 60 * 1000;
 const maxTrackedLoginIps = 10_000;
 const maxBodyBytes = 8 * 1024;
+function positiveIntegerSetting(name, fallback, minimum = 1) {
+  const raw = process.env[name];
+  if (raw === undefined || raw === "") return fallback;
+  const value = Number(raw);
+  if (!Number.isSafeInteger(value) || value < minimum) throw new Error(`${name} must be an integer >= ${minimum}`);
+  return value;
+}
+const sessionPolicy = Object.freeze({
+  idleTtlSeconds: positiveIntegerSetting("LIXH_BROWSER_SESSION_IDLE_TTL_SECONDS", 1800),
+  absoluteTtlSeconds: positiveIntegerSetting("LIXH_BROWSER_SESSION_ABSOLUTE_TTL_SECONDS", 28800),
+  maxActiveSessionsPerUser: positiveIntegerSetting("LIXH_BROWSER_MAX_ACTIVE_SESSIONS_PER_USER", 5),
+  cleanupIntervalSeconds: positiveIntegerSetting("LIXH_BROWSER_SESSION_CLEANUP_INTERVAL_SECONDS", 30)
+});
 const screenshotLastCapture = new Map();
 const loginAttempts = new Map();
 const authStore = createAuthStore(database.pool);
@@ -200,6 +213,12 @@ async function callWorker(path, method, body) {
 }
 async function callSessionWorker(sessionId, path, method, body) {
   const result = await callWorker(path, method, body);
+  if (result.status >= 200 && result.status < 300) {
+    await database.pool.query(
+      "UPDATE browser_session_ownership SET last_activity_at = now() WHERE worker_session_id = $1 AND lifecycle_state = 'active'",
+      [sessionId]
+    );
+  }
   // A missing tab is not a missing session. Only the Worker session-level
   // 404 is authoritative enough to revoke the Gateway ownership record.
   if (result.status === 404 && result.data?.error === "session not found") {
@@ -225,6 +244,35 @@ function pruneExpiredState(now = Date.now()) {
     if (now - record.startedAt >= loginAttemptTtlMs) loginAttempts.delete(ip);
   }
 }
+let sessionCleanupRunning = false;
+async function expireBrowserSessions() {
+  if (sessionCleanupRunning) return;
+  sessionCleanupRunning = true;
+  try {
+    const expired = await database.pool.query(
+      `UPDATE browser_session_ownership
+       SET lifecycle_state = 'expired', expired_at = COALESCE(expired_at, now())
+       WHERE lifecycle_state = 'active'
+         AND (last_activity_at <= now() - ($1::int * interval '1 second')
+           OR created_at <= now() - ($2::int * interval '1 second'))
+       RETURNING worker_session_id`,
+      [sessionPolicy.idleTtlSeconds, sessionPolicy.absoluteTtlSeconds]
+    );
+    for (const row of expired.rows) {
+      screenshotLastCapture.delete(row.worker_session_id);
+      try {
+        const result = await callWorker(`/v1/sessions/${row.worker_session_id}/close`, "POST");
+        if (result.status >= 500) process.stderr.write(`Expired browser session cleanup returned ${result.status}\\n`);
+      } catch (error) {
+        process.stderr.write(`Expired browser session cleanup failed: ${error instanceof Error ? error.message : "unknown error"}\\n`);
+      }
+    }
+  } catch (error) {
+    process.stderr.write(`Browser session expiry sweep failed: ${error instanceof Error ? error.message : "unknown error"}\\n`);
+  } finally {
+    sessionCleanupRunning = false;
+  }
+}
 function loginAllowed(ip) {
   pruneExpiredState();
   const record = loginAttempts.get(ip);
@@ -246,7 +294,10 @@ if (!workerToken) {
   process.exit(1);
 }
 
-const cleanupInterval = setInterval(() => pruneExpiredState(), 60_000);
+const cleanupInterval = setInterval(() => {
+  pruneExpiredState();
+  void expireBrowserSessions();
+}, sessionPolicy.cleanupIntervalSeconds * 1000);
 cleanupInterval.unref();
 
 const server = createServer(async (req, res) => {
@@ -498,18 +549,31 @@ const server = createServer(async (req, res) => {
   }
 
   if (req.method === "POST" && url.pathname === "/api/lixh-browser/sessions") {
+    let client;
+    let createdWorkerSessionId;
     try {
       const body = await bodyJson(req);
       if (body.profile !== "android" && body.profile !== "iphone") return json(res, 400, { error: "invalid profile" });
+      client = await database.pool.connect();
+      await client.query("BEGIN");
+      await client.query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", [user.id]);
+      const activeCount = await client.query(
+        "SELECT count(*)::int AS count FROM browser_session_ownership WHERE user_id = $1 AND lifecycle_state = 'active'",
+        [user.id]
+      );
+      if (activeCount.rows[0].count >= sessionPolicy.maxActiveSessionsPerUser) {
+        await client.query("ROLLBACK");
+        return json(res, 429, { error: "user active browser session limit reached", limit: sessionPolicy.maxActiveSessionsPerUser });
+      }
       const result = await callWorker("/v1/sessions", "POST", { profile: body.profile });
       if (result.status >= 200 && result.status < 300 && result.data.session?.sessionId) {
         const id = result.data.session.sessionId;
+        createdWorkerSessionId = id;
         const workerInstanceId = result.data.workerInstanceId;
         if (typeof workerInstanceId !== "string" || !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(workerInstanceId)) {
-          await callWorker(`/v1/sessions/${id}/close`, "POST");
-          return json(res, 502, { error: "worker returned an invalid process incarnation" });
+          throw new Error("worker returned an invalid process incarnation");
         }
-        const persisted = await database.pool.query(
+        const persisted = await client.query(
           `INSERT INTO browser_session_ownership
              (worker_session_id, user_id, profile, created_at, lifecycle_state, worker_instance_id, last_activity_at)
            VALUES ($1, $2, $3, COALESCE($4::timestamptz, now()), 'active', $5, now())
@@ -517,13 +581,17 @@ const server = createServer(async (req, res) => {
            RETURNING worker_session_id`,
           [id, user.id, body.profile, result.data.session.createdAt ?? null, workerInstanceId]
         );
-        if (!persisted.rowCount) {
-          await callWorker(`/v1/sessions/${id}/close`, "POST");
-          return json(res, 409, { error: "worker returned a session identifier that is already owned" });
-        }
+        if (!persisted.rowCount) throw new Error("worker returned a session identifier that is already owned");
       }
+      await client.query("COMMIT");
       return json(res, result.status, result.data);
-    } catch (error) { return json(res, 502, { error: error.message }); }
+    } catch (error) {
+      if (client) await client.query("ROLLBACK").catch(() => undefined);
+      if (createdWorkerSessionId) await callWorker(`/v1/sessions/${createdWorkerSessionId}/close`, "POST").catch(() => undefined);
+      return json(res, 502, { error: error.message });
+    } finally {
+      client?.release();
+    }
   }
 
   if (req.method === "GET" && url.pathname === "/api/lixh-browser/sessions") {
@@ -574,6 +642,10 @@ const server = createServer(async (req, res) => {
         screenshotLastCapture.delete(id);
       }
       if (Buffer.isBuffer(result.data)) {
+        await database.pool.query(
+          "UPDATE browser_session_ownership SET last_activity_at = now() WHERE worker_session_id = $1 AND lifecycle_state = 'active'",
+          [id]
+        );
         res.writeHead(200, { "content-type": result.contentType, "cache-control": "no-store, no-cache, must-revalidate", "x-content-type-options": "nosniff", "content-length": result.data.length });
         return res.end(result.data);
       }
