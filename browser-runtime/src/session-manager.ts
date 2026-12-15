@@ -177,8 +177,17 @@ export class SessionManager {
       const snapshotIds = new Map<string, string>();
       const diagnostics: DiagnosticEvent[] = [];
       const requestStartedAt = new WeakMap<Request, number>();
+      let diagnosticWindowStartedAt = Date.now();
+      let diagnosticEventsInWindow = 0;
       const recordDiagnostic = (event: Omit<DiagnosticEvent, "eventId" | "occurredAt">) => {
-        diagnostics.push({ eventId: randomUUID(), occurredAt: new Date().toISOString(), ...event });
+        const now = Date.now();
+        if (now - diagnosticWindowStartedAt >= 1_000) {
+          diagnosticWindowStartedAt = now;
+          diagnosticEventsInWindow = 0;
+        }
+        if (diagnosticEventsInWindow >= 60) return;
+        diagnosticEventsInWindow += 1;
+        diagnostics.push({ eventId: randomUUID(), occurredAt: new Date(now).toISOString(), ...event });
         if (diagnostics.length > MAX_DIAGNOSTIC_EVENTS) diagnostics.shift();
       };
       const sessionReferencesDelete = (tabId: string) => {
