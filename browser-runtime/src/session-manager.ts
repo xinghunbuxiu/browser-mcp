@@ -75,6 +75,7 @@ function safeUrlLabel(input: string): string {
 export class SessionManager {
   private readonly sessions = new Map<string, ActiveSession>();
   private pendingCreates = 0;
+  private pendingCloses = 0;
   private browserPromises = new Map<"chromium" | "webkit", Promise<Browser>>();
 
   constructor(
@@ -103,7 +104,7 @@ export class SessionManager {
   }
 
   async create(profile: DeviceProfile): Promise<SessionSummary> {
-    if (this.sessions.size + this.pendingCreates >= MAX_ACTIVE_SESSIONS) {
+    if (this.sessions.size + this.pendingCreates + this.pendingCloses >= MAX_ACTIVE_SESSIONS) {
       throw new Error("worker session capacity reached");
     }
     this.pendingCreates += 1;
@@ -434,8 +435,14 @@ export class SessionManager {
 
   async createTab(sessionId: string): Promise<TabSummary> {
     return this.withSessionOperation(sessionId, async session => {
-    if (session.pages.size >= MAX_TABS_PER_SESSION) throw new Error("tab capacity reached");
-    const page = await session.context.newPage();
+    if (session.pages.size + session.pendingTabs >= MAX_TABS_PER_SESSION) throw new Error("tab capacity reached");
+    session.pendingTabs += 1;
+    let page: Page;
+    try {
+      page = await session.context.newPage();
+    } finally {
+      session.pendingTabs -= 1;
+    }
     // Do not depend on Playwright emitting the context "page" event before
     // newPage() resolves; registration is idempotent through pageIds.
     session.registerPage(page);
@@ -483,18 +490,23 @@ export class SessionManager {
     if (!session || session.closing) return { closed: false };
     session.closing = true;
     this.sessions.delete(sessionId);
-    if (session.activeOperations > 0) {
-      await new Promise<void>(resolve => { session.operationsDrained = resolve; });
-    }
-    const tracePath = resolve(session.artifactDirectory, "trace.zip");
-    let traceStored = false;
+    this.pendingCloses += 1;
     try {
-      await session.context.tracing.stop({ path: tracePath });
-      traceStored = true;
+      if (session.activeOperations > 0) {
+        await new Promise<void>(resolve => { session.operationsDrained = resolve; });
+      }
+      const tracePath = resolve(session.artifactDirectory, "trace.zip");
+      let traceStored = false;
+      try {
+        await session.context.tracing.stop({ path: tracePath });
+        traceStored = true;
+      } finally {
+        await session.context.close().catch(() => undefined);
+      }
+      return { closed: true, traceStored };
     } finally {
-      await session.context.close().catch(() => undefined);
+      this.pendingCloses -= 1;
     }
-    return { closed: true, traceStored };
   }
 
   get(sessionId: string): SessionSummary | undefined {
