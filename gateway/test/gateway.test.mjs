@@ -265,7 +265,7 @@ test("gateway authenticates users, proxies owned sessions and protects Worker to
 
   const mcpPort = await freePort();
   mcp = spawn(process.execPath, ["src/index.mjs"], {
-    cwd: new URL("../../mcp", import.meta.url),
+    cwd: new URL("../../", import.meta.url),
     env: {
       ...process.env,
       LIXH_BROWSER_MCP_GATEWAY_URL: base,
