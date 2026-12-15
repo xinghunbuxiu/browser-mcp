@@ -73,22 +73,20 @@ TTL values are configuration, not scattered constants:
 Implemented:
 
 - Runtime generates a fresh UUID process incarnation at startup and returns it with authenticated session inventory and session creation responses.
-- Gateway persists `lifecycle_state`, `worker_instance_id`, `last_activity_at`, `lost_at` and `expired_at`.
+- Gateway persists lifecycle state, worker incarnation, activity timestamps and cleanup retry timestamps.
 - Existing open records are migrated to `lost`, because their live Runtime ownership cannot be proven during upgrade.
-- Successful inventory reconciliation marks sessions `lost` when the process incarnation changes or the session is absent.
-- Runtime inventory failures do not mutate durable session state.
+- Successful inventory reconciliation marks sessions `lost` when the process incarnation changes or the session is absent; inventory failures do not mutate durable state.
 - Lost sessions remain visible in the Gateway session list, but browser operation endpoints require `active`.
 - Runtime 404 responses for a missing session transition it to `lost`; explicit user/admin closure transitions it to `closed`.
+- Successful browser operations and screenshots refresh `last_activity_at`.
+- Gateway enforces configurable idle and absolute TTLs. Expired rows are atomically claimed before Runtime cleanup; transient cleanup failures are retried.
+- Gateway serializes session creation per user with a PostgreSQL advisory transaction lock and enforces a configurable active-session limit.
+- Runtime active-session and per-session tab capacities are configurable through environment variables.
 - Console startup restores only an `active` session and explains when a prior session was lost.
 
 Not implemented yet:
 
-- Gateway enforces configurable idle and absolute TTLs with a periodic cleanup sweep. Expired rows are atomically claimed as `expired` before Runtime cleanup is attempted; transient failures are retried until Runtime confirms closure or reports the session missing.
-- Successful browser operations and screenshots refresh `last_activity_at`.
-- Gateway serializes session creation per user with a PostgreSQL advisory transaction lock and enforces a configurable active-session limit.
-- Runtime active-session and per-session tab capacities are configurable through environment variables.
 - Multi-worker routing and per-worker session reconciliation. The current deployment contract remains one configured Runtime endpoint.
 - Durable browser profile storage or BrowserContext recovery. A Runtime restart still loses all live contexts.
 - A Console history view for closed/expired/lost sessions beyond the startup notice.
-
 The lifecycle implementation is a safe loss-detection and resource-expiry baseline, not BrowserContext persistence or a production-readiness claim.
