@@ -442,7 +442,7 @@ test("gateway authenticates users, proxies owned sessions and protects Worker to
   assert.equal((await traceManifestResponse.json()).manifest.sessionId, consoleSessionId);
   const traceZipResponse = await fetch(base + "/api/lixh-browser/sessions/" + consoleSessionId + "/artifacts/trace.zip", { headers });
   assert.equal(traceZipResponse.status, 200);
-  assert.match(traceZipResponse.headers.get("content-type"), /application\\/zip/);
+  assert.match(traceZipResponse.headers.get("content-type"), /application\/zip/);
   assert.equal(Buffer.from(await traceZipResponse.arrayBuffer()).subarray(0, 2).toString("ascii"), "PK");
   const refreshReplay = await exchange({
     grant_type: "refresh_token", client_id: oauthClient.id,
