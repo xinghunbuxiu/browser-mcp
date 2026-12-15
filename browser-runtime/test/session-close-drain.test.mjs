@@ -63,6 +63,14 @@ test("closing a session drains an in-flight navigation before stopping its trace
     assert.equal(manifest.traceAvailable, true);
     assert.equal(manifest.events.length, 1);
     assert.equal(manifest.events[0].outcome, "success");
+    assert.ok(manifest.events[0].tabId);
+    assert.ok(manifest.events[0].startedAt);
+    assert.ok(manifest.events[0].completedAt);
+    assert.ok(Date.parse(manifest.events[0].completedAt) >= Date.parse(manifest.events[0].startedAt));
+    const correlatedDiagnostics = manifest.diagnostics.filter(item => manifest.events[0].diagnosticEventIds.includes(item.eventId));
+    assert.ok(correlatedDiagnostics.some(item => item.type === "request"), "navigation should correlate its network request");
+    assert.ok(correlatedDiagnostics.some(item => item.type === "response"), "navigation should correlate its network response");
+
     assert.equal(manifest.screenshots.length, 1);
     const trace = await manager.readArtifact(session.sessionId, "trace.zip");
     assert.ok(trace, "the trace ZIP must be readable after the BrowserContext closes");

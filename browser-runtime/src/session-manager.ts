@@ -29,6 +29,10 @@ export type DiagnosticEvent = {
 export type TimelineEvent = {
   sequence: number;
   occurredAt: string;
+  startedAt: string;
+  completedAt: string;
+  tabId: string;
+  diagnosticEventIds?: string[];
   type: "navigation" | "action";
   action?: "click" | "fill" | "type" | "scroll" | "wait" | "select" | "press" | "click_at" | "drag" | "wheel";
   url: string;
@@ -97,6 +101,27 @@ function safeUrlLabel(input: string): string {
   } catch {
     return "[invalid-url]";
   }
+}
+
+export function correlateTimelineDiagnostics(events: TimelineEvent[], diagnostics: DiagnosticEvent[], gracePeriodMs = 2_000): TimelineEvent[] {
+  const correlated = events.map(event => ({ ...event, diagnosticEventIds: [] as string[] }));
+  for (const diagnostic of diagnostics) {
+    const occurredAt = Date.parse(diagnostic.occurredAt);
+    if (!Number.isFinite(occurredAt)) continue;
+    let bestIndex = -1;
+    let bestDistance = Number.POSITIVE_INFINITY;
+    for (let index = 0; index < correlated.length; index += 1) {
+      const event = correlated[index]!;
+      if (event.tabId !== diagnostic.tabId) continue;
+      const startedAt = Date.parse(event.startedAt);
+      const completedAt = Date.parse(event.completedAt);
+      if (!Number.isFinite(startedAt) || !Number.isFinite(completedAt) || occurredAt < startedAt || occurredAt > completedAt + gracePeriodMs) continue;
+      const distance = occurredAt <= completedAt ? 0 : occurredAt - completedAt;
+      if (distance < bestDistance) { bestDistance = distance; bestIndex = index; }
+    }
+    if (bestIndex >= 0) correlated[bestIndex]!.diagnosticEventIds.push(diagnostic.eventId);
+  }
+  return correlated;
 }
 
 export class SessionManager {
@@ -295,6 +320,8 @@ export class SessionManager {
     const page = session.pages.get(session.activePageId.value);
     if (!page) throw new Error("active tab not found");
     const started = Date.now();
+    const startedAt = new Date(started).toISOString();
+    const tabId = session.activePageId.value;
     let outcome: TimelineEvent["outcome"] = "success";
     let errorMessage: string | undefined;
     let screenshotAvailable = false;
@@ -315,6 +342,9 @@ export class SessionManager {
       sequence: ++session.sequence,
       occurredAt: new Date().toISOString(),
       type: "navigation",
+      startedAt,
+      completedAt: new Date().toISOString(),
+      tabId,
       url: safeUrlLabel(checked.url.toString()),
       outcome,
       durationMs: Date.now() - started,
@@ -332,6 +362,8 @@ export class SessionManager {
     const page = session.pages.get(session.activePageId.value);
     if (!page) throw new Error("active tab not found");
     const started = Date.now();
+    const startedAt = new Date(started).toISOString();
+    const tabId = session.activePageId.value;
     let outcome: TimelineEvent["outcome"] = "success";
     let errorMessage: string | undefined;
     let screenshotAvailable = false;
@@ -351,6 +383,9 @@ export class SessionManager {
       sequence: ++session.sequence,
       occurredAt: new Date().toISOString(),
       type: "navigation",
+      startedAt,
+      completedAt: new Date().toISOString(),
+      tabId,
       url: safeUrlLabel(page.url()),
       outcome,
       durationMs: Date.now() - started,
@@ -425,6 +460,8 @@ export class SessionManager {
     }
     if (!valueRequired && !coordinateAction && action.value !== undefined) throw new Error("value is not allowed for this action");
     const started = Date.now();
+    const startedAt = new Date(started).toISOString();
+    const tabId = session.activePageId.value;
     let outcome: TimelineEvent["outcome"] = "success";
     let errorMessage: string | undefined;
     let actionStage = "dispatch";
@@ -513,6 +550,9 @@ export class SessionManager {
       sequence: ++session.sequence,
       occurredAt: new Date().toISOString(),
       type: "action",
+      startedAt,
+      completedAt: new Date().toISOString(),
+      tabId,
       action: actionType,
       url: safeUrlLabel(page.url()),
       outcome,
@@ -700,6 +740,7 @@ export class SessionManager {
       }
       let artifactsStored = false;
       try {
+        const correlatedEvents = correlateTimelineDiagnostics(session.events, session.diagnostics);
         const screenshots = (await readdir(session.artifactDirectory))
           .filter(name => /^step-\d+\.png$/.test(name))
           .sort((a, b) => Number(a.match(/\d+/)?.[0]) - Number(b.match(/\d+/)?.[0]));
@@ -711,7 +752,7 @@ export class SessionManager {
           createdAt: session.createdAt,
           closedAt: new Date().toISOString(),
           traceAvailable: traceStored,
-          events: session.events,
+          events: correlatedEvents,
           diagnostics: session.diagnostics,
           screenshots: await Promise.all(screenshots.map(async name => ({
             name,
@@ -719,7 +760,7 @@ export class SessionManager {
           })))
         };
         await writeFile(resolve(session.artifactDirectory, "timeline.json"),
-          JSON.stringify({ schemaVersion: 1, sessionId, events: session.events }, null, 2),
+          JSON.stringify({ schemaVersion: 1, sessionId, events: correlatedEvents }, null, 2),
           { mode: 0o600 });
         await writeFile(resolve(session.artifactDirectory, "manifest.json"),
           JSON.stringify(manifest, null, 2),

@@ -4,7 +4,7 @@ import { ArrowLeft, ArrowRight, CircleHelp, Clock3, Globe2, Monitor, Smartphone,
 type Profile = "android" | "iphone";
 type ActionType = "click" | "fill" | "type" | "scroll" | "wait" | "select" | "press" | "click_at" | "drag" | "wheel";
 type TabItem = { tabId: string; url: string; title: string; active: boolean };
-type EventItem = { sequence?: number; occurredAt?: string; type?: string; action?: string; outcome?: string; url?: string; durationMs?: number; screenshotAvailable?: boolean; error?: string };
+type EventItem = { sequence?: number; occurredAt?: string; startedAt?: string; completedAt?: string; tabId?: string; diagnosticEventIds?: string[]; type?: string; action?: string; outcome?: string; url?: string; durationMs?: number; screenshotAvailable?: boolean; error?: string };
 type DiagnosticItem = { eventId: string; occurredAt: string; tabId: string; type: "console" | "pageerror" | "request" | "response" | "requestfailed"; level?: string; message?: string; method?: string; url?: string; status?: number; durationMs?: number; failure?: string };
 type TraceManifest = { sessionId: string; profile: Profile; engine: string; createdAt: string; closedAt: string; traceAvailable: boolean; events: EventItem[]; diagnostics: DiagnosticItem[]; screenshots: { name: string; sizeBytes: number }[] };
 type ArchiveItem = { sessionId: string; profile: Profile; closedAt: string; expiresAt: string; eventCount: number; diagnosticCount: number; screenshotCount: number; traceAvailable: boolean };
@@ -242,7 +242,9 @@ export default function App() {
                 const textMatch = !query || [event.action, event.type, event.url, event.error].some(value => (value || "").toLowerCase().includes(query));
                 const kindMatch = traceEventFilter === "all" || (traceEventFilter === "failed" ? event.outcome === "failed" || !!event.error : event.type === traceEventFilter);
                 return textMatch && kindMatch;
-              }).map((event, index) => <article className="trace-step" key={event.sequence ?? index}>
+              }).map((event, index) => {
+                const relatedDiagnostics = traceManifest.diagnostics.filter(item => event.diagnosticEventIds?.includes(item.eventId));
+                return <article className="trace-step" key={event.sequence ?? index}>
                 <div className={event.outcome === "success" ? "trace-step-marker ok" : "trace-step-marker"}>{event.sequence ?? index + 1}</div>
                 <div className="trace-step-content">
                   <div className="trace-step-heading"><b>{event.action || event.type || "操作"}</b><span>{event.durationMs ?? 0} ms</span></div>
@@ -250,7 +252,17 @@ export default function App() {
                   {event.error && <small className="trace-error">{event.error}</small>}
                   {event.screenshotAvailable && <button className="trace-inline-screenshot" onClick={() => setSelectedScreenshot("step-" + event.sequence + ".png")}><img className="trace-screenshot" loading="lazy" src={API + "/sessions/" + traceManifest.sessionId + "/artifacts/step-" + event.sequence + ".png"} alt={"操作步骤 " + event.sequence + " 页面截图"}/><span>放大查看</span></button>}
                 </div>
-              </article>)}
+                {relatedDiagnostics.length > 0 && <div className="trace-related-diagnostics">
+                  <b>{relatedDiagnostics.length} 条关联诊断</b>
+                  {relatedDiagnostics.slice(0, 8).map(item => <div key={item.eventId}>
+                    <span className={item.type === "requestfailed" || item.type === "pageerror" || item.level === "error" || (item.status ?? 0) >= 400 ? "related-error" : ""}>{item.type.toUpperCase()}</span>
+                    <small>{item.method ? item.method + " " : ""}{item.url || item.message || item.failure || "—"}{item.status ? " · HTTP " + item.status : ""}</small>
+                    {item.durationMs !== undefined && <small>{item.durationMs} ms</small>}
+                  </div>)}
+                  {relatedDiagnostics.length > 8 && <small>另有 {relatedDiagnostics.length - 8} 条关联诊断</small>}
+                </div>}
+              </article>
+              })}
               {!traceManifest.events.length && <div className="quiet-empty">本次会话没有产生可归档的操作事件。</div>}
               {!!traceManifest.events.length && !traceManifest.events.some(event => {
                 const query = traceSearch.trim().toLowerCase();

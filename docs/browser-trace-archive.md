@@ -24,3 +24,8 @@ Artifacts are stored on the Docker `worker-artifacts` volume. By default, direct
 ## Sensitive content
 
 A Playwright trace can contain page DOM snapshots, source snippets and network metadata. It may include sensitive content that was rendered by a site. Access is owner-only; users should download and share trace files carefully. The Console warns before download. The archive is not an immutable audit record.
+
+
+## Operation-to-network correlation
+
+Each timeline operation records its originating tab ID and start/completion timestamps. At archive time, Runtime associates diagnostics with the nearest operation on the same tab when the diagnostic occurred during the operation or within a 2-second completion grace period. A diagnostic is assigned to at most one operation. This is bounded temporal correlation, not proof of causality: background requests and overlapping page activity can still be associated with the nearest operation. The Console displays correlated request, response and error records beneath each operation.
