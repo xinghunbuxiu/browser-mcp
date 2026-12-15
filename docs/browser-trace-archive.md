@@ -29,3 +29,9 @@ A Playwright trace can contain page DOM snapshots, source snippets and network m
 ## Operation-to-network correlation
 
 Each timeline operation records its originating tab ID and start/completion timestamps. At archive time, Runtime associates diagnostics with the nearest operation on the same tab when the diagnostic occurred during the operation or within a 2-second completion grace period. A diagnostic is assigned to at most one operation. This is bounded temporal correlation, not proof of causality: background requests and overlapping page activity can still be associated with the nearest operation. The Console displays correlated request, response and error records beneath each operation.
+
+## Structured failure diagnosis
+
+When a session is archived, failed operations receive a heuristic diagnosis alongside the original operation and diagnostic records. The diagnosis references operation sequence numbers and diagnostic event IDs; it does not replace the source evidence. Categories distinguish selector absence/ambiguity, visibility, navigation, browser timeout, request transport failure, HTTP error responses and uncaught page errors. An HTTP 4xx/5xx response is not classified as a network transport failure.
+
+The classifier is deliberately conservative: selector absence requires an observed zero-match count, invisibility requires an explicit visibility check, and network failure requires a browser requestfailed event. Console error messages alone are not treated as proof that an operation failed. Unclassified failures remain unknown. Confidence describes evidence strength, not statistical probability. Diagnoses are informational only; they never trigger retries or page mutations.

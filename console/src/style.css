@@ -69,3 +69,5 @@
 .trace-related-diagnostics>div span.related-error{color:#ff8585}
 .trace-related-diagnostics small{min-width:0;color:#a6b4ca;overflow-wrap:anywhere}
 .trace-related-diagnostics>small{color:#8292ac;font-size:9px}
+
+.trace-failure-diagnosis{display:grid;gap:5px;margin-top:8px;padding:9px 10px;border:1px solid #594a31;border-radius:6px;background:#211d17}.trace-failure-diagnosis>div{display:flex;align-items:center;justify-content:space-between;gap:8px}.trace-failure-diagnosis b{font-size:10px;color:#f0c58e}.trace-failure-diagnosis span,.trace-failure-diagnosis small{font-size:9px;color:#b9a98d}.trace-failure-diagnosis small{overflow-wrap:anywhere}

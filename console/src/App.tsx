@@ -4,7 +4,7 @@ import { ArrowLeft, ArrowRight, CircleHelp, Clock3, Globe2, Monitor, Smartphone,
 type Profile = "android" | "iphone";
 type ActionType = "click" | "fill" | "type" | "scroll" | "wait" | "select" | "press" | "click_at" | "drag" | "wheel";
 type TabItem = { tabId: string; url: string; title: string; active: boolean };
-type EventItem = { sequence?: number; occurredAt?: string; startedAt?: string; completedAt?: string; tabId?: string; diagnosticEventIds?: string[]; type?: string; action?: string; outcome?: string; url?: string; durationMs?: number; screenshotAvailable?: boolean; error?: string };
+type EventItem = { sequence?: number; occurredAt?: string; startedAt?: string; completedAt?: string; tabId?: string; diagnosticEventIds?: string[]; type?: string; action?: string; outcome?: string; url?: string; durationMs?: number; screenshotAvailable?: boolean; error?: string; diagnosis?: { category: string; confidence: "high" | "medium" | "low"; heuristic: true; evidence: { source: string; id: string; detail: string }[] } };
 type DiagnosticItem = { eventId: string; occurredAt: string; tabId: string; type: "console" | "pageerror" | "request" | "response" | "requestfailed"; level?: string; message?: string; method?: string; url?: string; status?: number; durationMs?: number; failure?: string };
 type TraceManifest = { sessionId: string; profile: Profile; engine: string; createdAt: string; closedAt: string; traceAvailable: boolean; events: EventItem[]; diagnostics: DiagnosticItem[]; screenshots: { name: string; sizeBytes: number }[] };
 type ArchiveItem = { sessionId: string; profile: Profile; closedAt: string; expiresAt: string; eventCount: number; diagnosticCount: number; screenshotCount: number; traceAvailable: boolean };
@@ -250,6 +250,10 @@ export default function App() {
                   <div className="trace-step-heading"><b>{event.action || event.type || "操作"}</b><span>{event.durationMs ?? 0} ms</span></div>
                   <small>{event.url || "—"}</small>
                   {event.error && <small className="trace-error">{event.error}</small>}
+                  {event.diagnosis && <div className="trace-failure-diagnosis">
+                    <div><b>可能原因：{({ selector_not_found: "未找到目标元素", selector_ambiguous: "选择器匹配不唯一", element_not_visible: "目标元素不可见", navigation_failed: "导航未成功", network_failed: "请求传输失败", http_response_error: "HTTP 错误响应", page_error: "页面脚本异常", browser_timeout: "浏览器操作超时", unknown: "原因未确定" } as Record<string, string>)[event.diagnosis.category] || event.diagnosis.category}</b><span>{event.diagnosis.confidence === "high" ? "较强证据" : event.diagnosis.confidence === "medium" ? "有限证据" : "证据不足"} · 启发式判断</span></div>
+                    {event.diagnosis.evidence.map((item, evidenceIndex) => <small key={item.source + item.id + evidenceIndex}>{item.source === "diagnostic" ? "诊断 " : "操作 "}{item.id}：{item.detail}</small>)}
+                  </div>}
                   {event.screenshotAvailable && <button className="trace-inline-screenshot" onClick={() => setSelectedScreenshot("step-" + event.sequence + ".png")}><img className="trace-screenshot" loading="lazy" src={API + "/sessions/" + traceManifest.sessionId + "/artifacts/step-" + event.sequence + ".png"} alt={"操作步骤 " + event.sequence + " 页面截图"}/><span>放大查看</span></button>}
                 </div>
                 {relatedDiagnostics.length > 0 && <div className="trace-related-diagnostics">

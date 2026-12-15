@@ -3,6 +3,7 @@ import { mkdir, readFile, readdir, rm, stat, writeFile } from "node:fs/promises"
 import { resolve } from "node:path";
 import { chromium, devices, webkit, type Browser, type BrowserContext, type Page, type Request } from "playwright";
 import { validateExternalUrl } from "./safe-url.js";
+import { diagnoseTimelineFailures } from "./failure-diagnosis.js";
 
 export type DeviceProfile = "android" | "iphone";
 export type SessionSummary = {
@@ -26,6 +27,8 @@ export type DiagnosticEvent = {
   durationMs?: number;
   failure?: string;
 };
+export type FailureEvidence = { source: "operation" | "diagnostic"; id: string; detail: string };
+export type FailureDiagnosis = { category: "selector_not_found" | "selector_ambiguous" | "element_not_visible" | "navigation_failed" | "network_failed" | "http_response_error" | "page_error" | "browser_timeout" | "unknown"; confidence: "high" | "medium" | "low"; heuristic: true; evidence: FailureEvidence[] };
 export type TimelineEvent = {
   sequence: number;
   occurredAt: string;
@@ -40,6 +43,8 @@ export type TimelineEvent = {
   durationMs: number;
   screenshotAvailable: boolean;
   error?: string;
+  failureContext?: { stage: string; errorName?: string; selectorMatchCount?: number; elementVisible?: boolean };
+  diagnosis?: FailureDiagnosis;
 };
 
 type ActiveSession = SessionSummary & {
@@ -324,6 +329,7 @@ export class SessionManager {
     const tabId = session.activePageId.value;
     let outcome: TimelineEvent["outcome"] = "success";
     let errorMessage: string | undefined;
+    let failureErrorName: string | undefined;
     let screenshotAvailable = false;
     try {
       await page.goto(checked.url.toString(), {
@@ -335,6 +341,7 @@ export class SessionManager {
       screenshotAvailable = true;
     } catch (error) {
       outcome = "failed";
+      failureErrorName = error instanceof Error ? error.name : "UnknownError";
       errorMessage = error instanceof Error ? error.message.slice(0, 300) : "navigation failed";
     }
 
@@ -349,7 +356,7 @@ export class SessionManager {
       outcome,
       durationMs: Date.now() - started,
       screenshotAvailable,
-      ...(errorMessage ? { error: errorMessage } : {})
+      ...(errorMessage ? { error: errorMessage, failureContext: { stage: "navigation", ...(failureErrorName ? { errorName: failureErrorName } : {}) } } : {})
     };
     session.events.push(event);
     if (session.events.length > MAX_TIMELINE_EVENTS) session.events.shift();
@@ -390,7 +397,7 @@ export class SessionManager {
       outcome,
       durationMs: Date.now() - started,
       screenshotAvailable,
-      ...(errorMessage ? { error: errorMessage } : {})
+      ...(errorMessage ? { error: errorMessage, failureContext: { stage: "history_navigation" } } : {})
     };
     session.events.push(event);
     if (session.events.length > MAX_TIMELINE_EVENTS) session.events.shift();
@@ -465,6 +472,8 @@ export class SessionManager {
     let outcome: TimelineEvent["outcome"] = "success";
     let errorMessage: string | undefined;
     let actionStage = "dispatch";
+    let selectorMatchCount: number | undefined;
+    let elementVisible: boolean | undefined;
     let targetLocator: ReturnType<Page["locator"]> | undefined;
     try {
       if (wheelAction) {
@@ -480,7 +489,8 @@ export class SessionManager {
         actionStage = "locate";
         const locator = page.locator(referenceAction ? resolvedSelector! : `css=${action.selector as string}`);
         targetLocator = locator;
-        if (await locator.count() !== 1) throw new Error("selector must match exactly one element");
+        selectorMatchCount = await locator.count();
+        if (selectorMatchCount !== 1) throw new Error("selector must match exactly one element");
         actionStage = "visible";
         await locator.waitFor({ state: "visible", timeout });
         switch (actionType) {
@@ -544,6 +554,9 @@ export class SessionManager {
           safeDiagnostic = "; diagnostics=unavailable";
         }
       }
+      if (actionStage === "visible" && targetLocator) {
+        try { elementVisible = await targetLocator.isVisible(); } catch { elementVisible = false; }
+      }
       errorMessage = "action failed during " + actionStage + " (" + errorClass + safeDiagnostic + ")";
     }
     const event: TimelineEvent = {
@@ -558,7 +571,12 @@ export class SessionManager {
       outcome,
       durationMs: Date.now() - started,
       screenshotAvailable: false,
-      ...(errorMessage ? { error: errorMessage } : {})
+      ...(errorMessage ? { error: errorMessage, failureContext: {
+        stage: actionStage,
+        ...(errorMessage.match(/\((TimeoutError|Error|\w+Error)/)?.[1] ? { errorName: errorMessage.match(/\((TimeoutError|Error|\w+Error)/)?.[1] } : {}),
+        ...(selectorMatchCount === undefined ? {} : { selectorMatchCount }),
+        ...(elementVisible === undefined ? {} : { elementVisible })
+      } } : {})
     };
     session.events.push(event);
     if (session.events.length > MAX_TIMELINE_EVENTS) session.events.shift();
@@ -740,7 +758,10 @@ export class SessionManager {
       }
       let artifactsStored = false;
       try {
-        const correlatedEvents = correlateTimelineDiagnostics(session.events, session.diagnostics);
+        const correlatedEvents = diagnoseTimelineFailures(
+          correlateTimelineDiagnostics(session.events, session.diagnostics),
+          session.diagnostics
+        );
         const screenshots = (await readdir(session.artifactDirectory))
           .filter(name => /^step-\d+\.png$/.test(name))
           .sort((a, b) => Number(a.match(/\d+/)?.[0]) - Number(b.match(/\d+/)?.[0]));
