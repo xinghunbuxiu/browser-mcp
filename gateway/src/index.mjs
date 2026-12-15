@@ -91,7 +91,7 @@ function requiredBrowserScope(method, pathname) {
   if (session.suffix === "close" && method === "POST") return oauthScope.sessionsClose;
   if (session.suffix === "events" && method === "GET") return oauthScope.sessionsRead;
   if (session.suffix === "diagnostics" && method === "GET") return oauthScope.sessionsRead;
-  if (session.suffix === "snapshot" && method === "GET") return oauthScope.sessionsRead;
+  if (session.suffix === "snapshot" && method === "GET") return oauthScope.sessionsRead;\n  if (session.suffix.startsWith("artifacts") && method === "GET") return oauthScope.sessionsRead;
   if (["actions", "back", "forward", ""].includes(session.suffix) && method === "POST") {
     return oauthScope.sessionsControl;
   }
@@ -685,8 +685,14 @@ const server = createServer(async (req, res) => {
     );
     if (!ownership.rowCount) return json(res, 404, { error: "session not found" });
     const lifecycleState = ownership.rows[0].status;
-    if (session.suffix !== "close" && lifecycleState !== "active") {
+    const artifactRequest = session.suffix.startsWith("artifacts");
+    if (!artifactRequest && session.suffix !== "close" && lifecycleState !== "active") {
       return json(res, 404, { error: "session not found" });
+    }
+    if (artifactRequest && lifecycleState !== "closed") {
+      return json(res, lifecycleState === "active" ? 409 : 404, {
+        error: lifecycleState === "active" ? "close the session before viewing its trace" : "trace artifacts not found"
+      });
     }
     if (session.suffix === "close" && lifecycleState !== "active") {
       await database.pool.query(
@@ -705,6 +711,22 @@ const server = createServer(async (req, res) => {
       if ((session.suffix === "back" || session.suffix === "forward") && req.method === "POST") {
         const result = await callSessionWorker(session.id, "/v1/sessions/" + session.id + "/" + session.suffix, "POST");
         return json(res, result.status, result.data);
+      }
+      if (session.suffix.startsWith("artifacts") && req.method === "GET") {
+        const artifactPath = session.suffix === "artifacts"
+          ? `/v1/sessions/${session.id}/artifacts`
+          : `/v1/sessions/${session.id}/artifacts/${session.suffix.slice("artifacts/".length)}`;
+        const result = await callWorkerImage(artifactPath);
+        if (!Buffer.isBuffer(result.data)) return json(res, result.status, result.data);
+        const name = session.suffix.slice("artifacts/".length);
+        res.writeHead(200, {
+          "content-type": result.contentType,
+          "content-length": result.data.length,
+          "cache-control": "private, no-store",
+          "x-content-type-options": "nosniff",
+          ...(name.endsWith(".zip") ? { "content-disposition": 'attachment; filename="lixh-trace.zip"' } : {})
+        });
+        return res.end(result.data);
       }
       if (session.suffix === "events" && req.method === "GET") {
         const result = await callSessionWorker(session.id, `/v1/sessions/${session.id}/events`, "GET");
