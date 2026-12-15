@@ -1,7 +1,9 @@
+import { randomUUID } from "node:crypto";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { SessionManager, type DeviceProfile } from "./session-manager.js";
 
 const manager = new SessionManager();
+const workerInstanceId = randomUUID();
 const token = process.env.LIXH_BROWSER_WORKER_TOKEN;
 const port = Number(process.env.PORT ?? 4318);
 const host = process.env.LIXH_BROWSER_WORKER_HOST ?? "127.0.0.1";
@@ -66,7 +68,7 @@ const server = createServer(async (req, res) => {
   }
 
   if (req.method === "GET" && url.pathname === "/v1/sessions") {
-    send(res, 200, { sessions: manager.listSessions() });
+    send(res, 200, { workerInstanceId, sessions: manager.listSessions() });
     return;
   }
 
@@ -78,7 +80,7 @@ const server = createServer(async (req, res) => {
         return;
       }
       const session = await manager.create(body.profile as DeviceProfile);
-      send(res, 201, { session });
+      send(res, 201, { session, workerInstanceId });
     } catch (error) {
       send(res, 503, { error: error instanceof Error ? error.message : "session creation failed" });
     }
@@ -183,7 +185,6 @@ server.listen(port, host, () => {
 async function closeHttpServer(): Promise<void> {
   await new Promise<void>((resolve, reject) => {
     server.close(error => error ? reject(error) : resolve());
-    // Stop idle keep-alive sockets while allowing in-flight requests to finish.
     server.closeIdleConnections();
   });
 }
@@ -197,7 +198,7 @@ function handleShutdown(signal: "SIGINT" | "SIGTERM"): void {
   void shutdown().then(
     () => process.exit(0),
     error => {
-      process.stderr.write(`Lixh Browser Worker shutdown failed after ${signal}: ${error instanceof Error ? error.message : "unknown error"}\n`);
+      process.stderr.write(`Lixh Browser Worker shutdown failed after ${signal}: ${error instanceof Error ? error.message : "unknown error"}\\n`);
       process.exit(1);
     }
   );
