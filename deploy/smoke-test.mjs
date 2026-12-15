@@ -202,7 +202,7 @@ const listedTools = await callMcp("tools/list", {});
 const toolNames = (listedTools.result?.tools ?? []).map(tool => tool.name);
 if (!toolNames.includes("lixh_browser_create_session") ||
     !toolNames.includes("lixh_browser_navigate") ||
-    !toolNames.includes("lixh_browser_snapshot") ||
+    !toolNames.includes("lixh_browser_snapshot") ||\n    !toolNames.includes("lixh_browser_diagnostics") ||
     !toolNames.includes("lixh_browser_perform_action") ||
     !toolNames.includes("lixh_browser_screenshot")) {
   throw new Error("MCP tool catalog is missing required browser operations");
@@ -227,6 +227,17 @@ const mcpNavigation = await callBrowserTool("lixh_browser_navigate", {
   url: "https://example.com/"
 });
 if (mcpNavigation.event?.outcome !== "success") throw new Error("MCP browser navigation did not succeed");
+const mcpDiagnostics = await callBrowserTool("lixh_browser_diagnostics", {
+  session_id: mcpBrowserSessionId,
+  limit: 100,
+  types: ["request", "response"]
+});
+if (!Array.isArray(mcpDiagnostics.diagnostics) ||
+    !mcpDiagnostics.diagnostics.some(event => event.type === "request") ||
+    !mcpDiagnostics.diagnostics.some(event => event.type === "response") ||
+    mcpDiagnostics.diagnostics.some(event => event.url?.includes("?") || event.url?.includes("#"))) {
+  throw new Error("MCP browser diagnostics did not return redacted request/response events");
+}
 const mcpSnapshot = await callBrowserTool("lixh_browser_snapshot", { session_id: mcpBrowserSessionId });
 const pageSnapshot = mcpSnapshot.snapshot && typeof mcpSnapshot.snapshot === "object"
   ? mcpSnapshot.snapshot
