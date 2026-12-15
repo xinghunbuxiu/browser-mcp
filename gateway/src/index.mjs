@@ -680,7 +680,7 @@ const server = createServer(async (req, res) => {
   const session = sessionIdFrom(url.pathname);
   if (session) {
     const ownership = await database.pool.query(
-      "SELECT lifecycle_state AS status FROM browser_session_ownership WHERE worker_session_id = $1 AND user_id = $2 AND lifecycle_state IN ('active', 'lost', 'expired')",
+      "SELECT lifecycle_state AS status FROM browser_session_ownership WHERE worker_session_id = $1 AND user_id = $2 AND lifecycle_state IN ('active', 'lost', 'expired', 'closed')",
       [session.id, user.id]
     );
     if (!ownership.rowCount) return json(res, 404, { error: "session not found" });
