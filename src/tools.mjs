@@ -3,6 +3,8 @@ import * as z from "zod/v4";
 const sessionId = z.string().uuid();
 const tabId = z.string().uuid();
 const actionSchema = z.discriminatedUnion("type", [
+  z.object({ type: z.literal("click_ref"), ref_id: z.string().uuid(), snapshot_id: z.string().uuid(), timeoutMs: z.number().int().optional() }).strict(),
+  z.object({ type: z.literal("fill_ref"), ref_id: z.string().uuid(), snapshot_id: z.string().uuid(), value: z.string().max(2048), timeoutMs: z.number().int().optional() }).strict(),
   z.object({ type: z.literal("click"), selector: z.string().min(1).max(256), timeoutMs: z.number().int().optional() }).strict(),
   z.object({ type: z.literal("fill"), selector: z.string().min(1).max(256), value: z.string().max(2048), timeoutMs: z.number().int().optional() }).strict(),
   z.object({ type: z.literal("type"), selector: z.string().min(1).max(256), value: z.string().max(2048), timeoutMs: z.number().int().optional() }).strict(),
@@ -94,7 +96,7 @@ export function registerBrowserTools(server, gateway, token, authChallenge) {
     ({ session_id, tab_id }) => call(`${sessionPath(session_id)}/tabs/${tab_id}/close`, "POST"));
 
   registerTool("lixh_browser_perform_action",
-    "Perform a validated browser interaction in the active tab. Supported actions: click, fill, type, scroll, wait, select, press, click_at, drag and wheel.",
+    "Perform a validated browser interaction in the active tab. Supported actions: click_ref and fill_ref using the latest snapshot, plus click, fill, type, scroll, wait, select, press, click_at, drag and wheel.",
     { session_id: sessionId, action: actionSchema }, "browser.sessions.control",
     ({ session_id, action }) => call(`${sessionPath(session_id)}/actions`, "POST", action));
 
