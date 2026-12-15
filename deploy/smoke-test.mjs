@@ -202,6 +202,8 @@ const listedTools = await callMcp("tools/list", {});
 const toolNames = (listedTools.result?.tools ?? []).map(tool => tool.name);
 if (!toolNames.includes("lixh_browser_create_session") ||
     !toolNames.includes("lixh_browser_navigate") ||
+    !toolNames.includes("lixh_browser_snapshot") ||
+    !toolNames.includes("lixh_browser_perform_action") ||
     !toolNames.includes("lixh_browser_screenshot")) {
   throw new Error("MCP tool catalog is missing required browser operations");
 }
@@ -225,6 +227,19 @@ const mcpNavigation = await callBrowserTool("lixh_browser_navigate", {
   url: "https://example.com/"
 });
 if (mcpNavigation.event?.outcome !== "success") throw new Error("MCP browser navigation did not succeed");
+const mcpSnapshot = await callBrowserTool("lixh_browser_snapshot", { session_id: mcpBrowserSessionId });
+const pageSnapshot = mcpSnapshot.snapshot;
+if (!pageSnapshot || !String(pageSnapshot.snapshot).includes("Example Domain") ||
+    typeof pageSnapshot.snapshotId !== "string" || !Array.isArray(pageSnapshot.references)) {
+  throw new Error("MCP accessibility snapshot did not return page structure and element references");
+}
+const informationLink = pageSnapshot.references.find(reference => reference.role === "link" && /more information/i.test(reference.name));
+if (!informationLink) throw new Error("MCP accessibility snapshot did not expose the Example Domain link reference");
+const referenceAction = await callBrowserTool("lixh_browser_perform_action", {
+  session_id: mcpBrowserSessionId,
+  action: { type: "click_ref", ref_id: informationLink.id, snapshot_id: pageSnapshot.snapshotId }
+});
+if (referenceAction.event?.outcome !== "success") throw new Error("MCP element-reference click did not succeed");
 const mcpScreenshot = await callMcp("tools/call", {
   name: "lixh_browser_screenshot",
   arguments: { session_id: mcpBrowserSessionId }
@@ -235,7 +250,7 @@ if (screenshotContent?.type !== "image" || screenshotContent.mimeType !== "image
   throw new Error("MCP screenshot tool did not return a valid JPEG image");
 }
 await callBrowserTool("lixh_browser_close_session", { session_id: mcpBrowserSessionId });
-process.stdout.write("GPT-facing MCP tool calls passed: create -> navigate -> screenshot -> close.\n");
+process.stdout.write("GPT-facing MCP tool calls passed: create -> navigate -> accessibility snapshot -> click by element reference -> screenshot -> close.\n");
 
 const created = await jsonRequest("/api/lixh-browser/sessions", "POST", sessionCookie, { profile: "android" });
 const browserSessionId = created.data.session?.sessionId;
