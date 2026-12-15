@@ -155,7 +155,6 @@ export class SessionManager {
       const sessionReferencesDelete = (tabId: string) => {
         for (const [id, reference] of elementReferences) if (reference.pageId === tabId) elementReferences.delete(id);
         snapshotIds.delete(tabId);
-        documentVersions.delete(tabId);
       };
       const registerPage = (newPage: Page) => {
         if (pageIds.has(newPage)) return;
@@ -177,6 +176,7 @@ export class SessionManager {
         const removePage = () => {
           pages.delete(tabId);
           sessionReferencesDelete(tabId);
+          documentVersions.delete(tabId);
           if (activePageId.value === tabId) activePageId.value = [...pages.keys()].at(-1) ?? "";
         };
         newPage.on("close", removePage);
