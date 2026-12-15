@@ -473,6 +473,24 @@ export class SessionManager {
     });
   }
 
+  async accessibilitySnapshot(sessionId: string, maxChars = 16_000): Promise<{ url: string; title: string; snapshot: string; truncated: boolean }> {
+    return this.withSessionOperation(sessionId, async session => {
+      const page = session.pages.get(session.activePageId.value);
+      if (!page) throw new Error("active tab not found");
+      const [title, snapshot] = await Promise.all([
+        page.title().catch(() => ""),
+        page.locator("body").ariaSnapshot()
+      ]);
+      const limit = Math.min(Math.max(Number.isInteger(maxChars) ? maxChars : 16_000, 1_000), 20_000);
+      return {
+        url: safeUrlLabel(page.url()),
+        title: title.slice(0, 160),
+        snapshot: snapshot.slice(0, limit),
+        truncated: snapshot.length > limit
+      };
+    });
+  }
+
   async screenshot(sessionId: string): Promise<Buffer> {
     return this.withSessionOperation(sessionId, async session => {
     const page = session.pages.get(session.activePageId.value);
