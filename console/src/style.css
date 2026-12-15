@@ -71,3 +71,21 @@
 .trace-related-diagnostics>small{color:#8292ac;font-size:9px}
 
 .trace-failure-diagnosis{display:grid;gap:5px;margin-top:8px;padding:9px 10px;border:1px solid #594a31;border-radius:6px;background:#211d17}.trace-failure-diagnosis>div{display:flex;align-items:center;justify-content:space-between;gap:8px}.trace-failure-diagnosis b{font-size:10px;color:#f0c58e}.trace-failure-diagnosis span,.trace-failure-diagnosis small{font-size:9px;color:#b9a98d}.trace-failure-diagnosis small{overflow-wrap:anywhere}
+
+.trace-waterfall{margin:14px 0;padding:12px;border:1px solid #26334a;border-radius:8px;background:#101a2b;min-width:0}
+.waterfall-axis,.waterfall-row{display:grid;grid-template-columns:minmax(150px,1.2fr) minmax(120px,2fr) 92px;gap:10px;align-items:center}
+.waterfall-axis{padding:7px 0;color:#7888a3;font-size:9px;border-bottom:1px solid #26334a}
+.waterfall-rows{max-height:300px;overflow:auto}
+.waterfall-row{min-height:42px;padding:6px 0;border-bottom:1px solid #202d42}
+.waterfall-request{display:grid;gap:3px;min-width:0}
+.waterfall-request b{font-size:9px;color:#9fb4d5}
+.waterfall-request small{font-size:9px;color:#8392ac;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.waterfall-track{height:16px;position:relative;min-width:0;background:repeating-linear-gradient(90deg,#1a2940 0,#1a2940 1px,transparent 1px,transparent 20%);border-bottom:1px solid #30405b}
+.waterfall-bar{position:absolute;top:4px;height:8px;min-width:3px;border-radius:5px;background:#6f9ee8;box-shadow:0 0 8px #6f9ee833}
+.waterfall-bar.error{background:#e27f83;box-shadow:0 0 8px #e27f8333}
+.waterfall-meta{display:grid;gap:3px;text-align:right}
+.waterfall-meta b{font-size:9px;color:#c7d5e9}
+.waterfall-meta b.error{color:#ff9b9b}
+.waterfall-meta small{font-size:8px;color:#8494ae}
+.waterfall-note{padding-top:9px;color:#71819b;font-size:9px;line-height:1.6}
+@media(max-width:600px){.waterfall-axis,.waterfall-row{grid-template-columns:minmax(105px,1fr) minmax(75px,1.2fr) 66px;gap:6px}.waterfall-request small{font-size:8px}}

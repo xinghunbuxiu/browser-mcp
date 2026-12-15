@@ -16,6 +16,7 @@ export type SessionSummary = {
 export type TabSummary = { tabId: string; url: string; title: string; active: boolean };
 export type DiagnosticEvent = {
   eventId: string;
+  requestId?: string;
   occurredAt: string;
   tabId: string;
   type: "console" | "pageerror" | "request" | "response" | "requestfailed";
@@ -208,6 +209,7 @@ export class SessionManager {
       const snapshotIds = new Map<string, string>();
       const diagnostics: DiagnosticEvent[] = [];
       const requestStartedAt = new WeakMap<Request, number>();
+      const requestIds = new WeakMap<Request, string>();
       let diagnosticWindowStartedAt = Date.now();
       let diagnosticEventsInWindow = 0;
       const recordDiagnostic = (event: Omit<DiagnosticEvent, "eventId" | "occurredAt">) => {
@@ -258,13 +260,15 @@ export class SessionManager {
         });
         newPage.on("request", request => {
           requestStartedAt.set(request, Date.now());
-          recordDiagnostic({ tabId, type: "request", method: request.method().slice(0, 16), url: safeUrlLabel(request.url()) });
+          const requestId = randomUUID();
+          requestIds.set(request, requestId);
+          recordDiagnostic({ tabId, type: "request", requestId, method: request.method().slice(0, 16), url: safeUrlLabel(request.url()) });
         });
         newPage.on("response", response => {
           const request = response.request();
           const startedAt = requestStartedAt.get(request);
           recordDiagnostic({
-            tabId, type: "response", method: request.method().slice(0, 16),
+            tabId, type: "response", requestId: requestIds.get(request), method: request.method().slice(0, 16),
             url: safeUrlLabel(request.url()), status: response.status(),
             ...(startedAt === undefined ? {} : { durationMs: Math.max(0, Date.now() - startedAt) })
           });
@@ -272,7 +276,7 @@ export class SessionManager {
         newPage.on("requestfailed", request => {
           const startedAt = requestStartedAt.get(request);
           recordDiagnostic({
-            tabId, type: "requestfailed", method: request.method().slice(0, 16),
+            tabId, type: "requestfailed", requestId: requestIds.get(request), method: request.method().slice(0, 16),
             url: safeUrlLabel(request.url()),
             ...(startedAt === undefined ? {} : { durationMs: Math.max(0, Date.now() - startedAt) }),
             ...(request.failure()?.errorText ? { failure: safeDiagnosticText(request.failure()!.errorText) } : {})

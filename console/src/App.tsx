@@ -5,7 +5,7 @@ type Profile = "android" | "iphone";
 type ActionType = "click" | "fill" | "type" | "scroll" | "wait" | "select" | "press" | "click_at" | "drag" | "wheel";
 type TabItem = { tabId: string; url: string; title: string; active: boolean };
 type EventItem = { sequence?: number; occurredAt?: string; startedAt?: string; completedAt?: string; tabId?: string; diagnosticEventIds?: string[]; type?: string; action?: string; outcome?: string; url?: string; durationMs?: number; screenshotAvailable?: boolean; error?: string; diagnosis?: { category: string; confidence: "high" | "medium" | "low"; heuristic: true; evidence: { source: string; id: string; detail: string }[] } };
-type DiagnosticItem = { eventId: string; occurredAt: string; tabId: string; type: "console" | "pageerror" | "request" | "response" | "requestfailed"; level?: string; message?: string; method?: string; url?: string; status?: number; durationMs?: number; failure?: string };
+type DiagnosticItem = { eventId: string; requestId?: string; occurredAt: string; tabId: string; type: "console" | "pageerror" | "request" | "response" | "requestfailed"; level?: string; message?: string; method?: string; url?: string; status?: number; durationMs?: number; failure?: string };
 type TraceManifest = { sessionId: string; profile: Profile; engine: string; createdAt: string; closedAt: string; traceAvailable: boolean; events: EventItem[]; diagnostics: DiagnosticItem[]; screenshots: { name: string; sizeBytes: number }[] };
 type ArchiveItem = { sessionId: string; profile: Profile; closedAt: string; expiresAt: string; eventCount: number; diagnosticCount: number; screenshotCount: number; traceAvailable: boolean };
 const API = "/api/lixh-browser";
@@ -26,6 +26,32 @@ async function request(path: string, init?: RequestInit) {
   const data = await response.json().catch(() => ({}));
   if (!response.ok) throw new Error(data.error || `请求失败 (${response.status})`);
   return data;
+}
+type WaterfallItem = { key: string; tabId: string; method: string; url: string; startedAt: number; endedAt?: number; durationMs?: number; status?: number; failed: boolean; failure?: string };
+function buildNetworkWaterfall(diagnostics: DiagnosticItem[]): WaterfallItem[] {
+  const requests = new Map<string, DiagnosticItem>();
+  const rows: WaterfallItem[] = [];
+  for (const item of diagnostics) {
+    if (item.type === "request") {
+      if (item.requestId) requests.set(item.requestId, item);
+      else rows.push({ key: item.eventId, tabId: item.tabId, method: item.method || "—", url: item.url || "—", startedAt: Date.parse(item.occurredAt), failed: false });
+      continue;
+    }
+    if (item.type !== "response" && item.type !== "requestfailed") continue;
+    const start = item.requestId ? requests.get(item.requestId) : undefined;
+    const endedAt = Date.parse(item.occurredAt);
+    const durationMs = item.durationMs;
+    const startedAt = start ? Date.parse(start.occurredAt) :
+      Number.isFinite(endedAt) && durationMs !== undefined ? endedAt - durationMs : endedAt;
+    rows.push({
+      key: item.requestId || item.eventId, tabId: item.tabId,
+      method: item.method || start?.method || "—", url: item.url || start?.url || "—",
+      startedAt, endedAt, ...(durationMs === undefined ? {} : { durationMs }),
+      ...(item.status === undefined ? {} : { status: item.status }),
+      failed: item.type === "requestfailed", ...(item.failure ? { failure: item.failure } : {})
+    });
+  }
+  return rows.filter(row => Number.isFinite(row.startedAt)).sort((a, b) => a.startedAt - b.startedAt);
 }
 export default function App() {
   const [authenticated, setAuthenticated] = useState<boolean | null>(null);
@@ -229,6 +255,33 @@ export default function App() {
               </button>)}
             </div> : <div className="quiet-empty">这份归档没有步骤截图。</div>}
           </div>}
+          {(() => {
+            const rows = buildNetworkWaterfall(traceManifest.diagnostics);
+            if (!rows.length) return <section className="trace-waterfall"><div className="trace-section-heading"><b>网络瀑布</b><span>0 个请求</span></div><div className="quiet-empty">归档中没有可展示的网络请求。</div></section>;
+            const origin = Math.min(...rows.map(row => row.startedAt));
+            const end = Math.max(...rows.map(row => row.endedAt ?? row.startedAt));
+            const span = Math.max(1, end - origin);
+            return <section className="trace-waterfall">
+              <div className="trace-section-heading"><b>网络瀑布</b><span>{rows.length} 个请求 · 相对时间</span></div>
+              <div className="waterfall-axis"><span>请求 / 标签页</span><span>时间轴</span><span>耗时 / 状态</span></div>
+              <div className="waterfall-rows">
+                {rows.map(row => {
+                  const left = Math.max(0, ((row.startedAt - origin) / span) * 100);
+                  const elapsed = row.durationMs ?? (row.endedAt === undefined ? 0 : Math.max(0, row.endedAt - row.startedAt));
+                  const width = Math.max(1, (elapsed / span) * 100);
+                  const label = row.status ? "HTTP " + row.status : row.failed ? "失败" : row.endedAt === undefined ? "进行中/未完成" : "完成";
+                  return <div className="waterfall-row" key={row.key}>
+                    <div className="waterfall-request"><b>{row.method}</b><small title={row.url}>{row.url}</small><small>Tab {row.tabId.slice(0, 8)}</small></div>
+                    <div className="waterfall-track" title={"开始 +" + Math.max(0, row.startedAt - origin) + " ms"}>
+                      <i className={row.failed || (row.status ?? 0) >= 400 ? "waterfall-bar error" : "waterfall-bar"} style={{ left: left + "%", width: width + "%" }} />
+                    </div>
+                    <div className="waterfall-meta"><b className={row.failed || (row.status ?? 0) >= 400 ? "error" : ""}>{elapsed ? elapsed + " ms" : "—"}</b><small>{label}</small></div>
+                  </div>;
+                })}
+              </div>
+              <div className="waterfall-note">仅展示请求 URL（不含 query/hash）、方法、状态与耗时；并发请求按采集时间排列，不代表请求之间的因果关系。</div>
+            </section>;
+          })()}
           <div className="trace-layout">
             <div className="trace-steps">
               <div className="trace-section-heading"><b>操作时间线</b><span>{traceManifest.events.filter(event => {
