@@ -492,10 +492,61 @@ export class SessionManager {
     });
   }
 
-  async accessibilitySnapshot(sessionId: string, maxChars = 16_000): Promise<{ url: string; title: string; snapshot: string; truncated: boolean }> {
+  async accessibilitySnapshot(sessionId: string, maxChars = 16_000): Promise<{ url: string; title: string; snapshot: string; truncated: boolean; snapshotId: string; tabId: string; references: Array<{ id: string; role: string; name: string; tag: string }> }> {
     return this.withSessionOperation(sessionId, async session => {
-      const page = session.pages.get(session.activePageId.value);
+      const tabId = session.activePageId.value;
+      const page = session.pages.get(tabId);
       if (!page) throw new Error("active tab not found");
+
+      for (const [id, reference] of session.elementReferences) {
+        if (reference.pageId === tabId) session.elementReferences.delete(id);
+      }
+      await page.locator("[data-lixh-ref]").evaluateAll(elements => {
+        for (const element of elements) element.removeAttribute("data-lixh-ref");
+      });
+
+      const candidates = page.locator("a,button,input,textarea,select,[role],[contenteditable='true']");
+      const candidateCount = await candidates.count();
+      const count = Math.min(candidateCount, 100);
+      const ids = Array.from({ length: count }, () => randomUUID());
+      const attribute = "data-lixh-ref";
+      const references = await candidates.evaluateAll((elements, referenceIds) => {
+        const output: Array<{ id: string; role: string; name: string; tag: string }> = [];
+        elements.slice(0, referenceIds.length).forEach((element, index) => {
+          const el = element as HTMLElement;
+          const tag = el.tagName.toLowerCase();
+          const labelledBy = (el.getAttribute("aria-labelledby") ?? "").split(/\\s+/).filter(Boolean)
+            .map(id => document.getElementById(id)?.textContent?.trim() ?? "").filter(Boolean).join(" ");
+          const labels = "labels" in el && el.labels
+            ? Array.from(el.labels).map(label => label.textContent?.trim() ?? "").filter(Boolean).join(" ")
+            : "";
+          const name = el.getAttribute("aria-label") || labelledBy || labels ||
+            el.getAttribute("alt") || el.getAttribute("title") || el.getAttribute("placeholder") ||
+            ((tag === "a" || tag === "button" || el.getAttribute("role") === "button") ? (el.innerText ?? "") : "");
+          const implicitRole = tag === "a" ? "link" : tag === "button" ? "button" :
+            tag === "textarea" ? "textbox" : tag === "select" ? "combobox" :
+            tag === "input" ? ((el as HTMLInputElement).type === "checkbox" ? "checkbox" :
+              (el as HTMLInputElement).type === "radio" ? "radio" :
+              (el as HTMLInputElement).type === "submit" ? "button" : "textbox") : "generic";
+          const role = el.getAttribute("role") || implicitRole;
+          const style = getComputedStyle(el);
+          if (style.display === "none" || style.visibility === "hidden" || el.hidden) return;
+          const id = referenceIds[index]!;
+          el.setAttribute("data-lixh-ref", id);
+          output.push({ id, role, name: name.trim().slice(0, 160), tag });
+        });
+        return output;
+      }, ids);
+
+      const snapshotId = randomUUID();
+      const documentVersion = session.documentVersions.get(tabId) ?? 0;
+      for (const reference of references) {
+        session.elementReferences.set(reference.id, {
+          pageId: tabId, documentVersion, attribute, value: reference.id,
+          tag: reference.tag, role: reference.role, name: reference.name
+        });
+      }
+      session.snapshotIds.set(tabId, snapshotId);
       const [title, snapshot] = await Promise.all([
         page.title().catch(() => ""),
         page.locator("body").ariaSnapshot()
@@ -505,7 +556,10 @@ export class SessionManager {
         url: safeUrlLabel(page.url()),
         title: title.slice(0, 160),
         snapshot: snapshot.slice(0, limit),
-        truncated: snapshot.length > limit
+        truncated: snapshot.length > limit,
+        snapshotId,
+        tabId,
+        references
       };
     });
   }
