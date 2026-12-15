@@ -696,8 +696,8 @@ export class SessionManager {
         await session.context.close().catch(() => undefined);
       }
       const screenshots = (await readdir(session.artifactDirectory))
-        .filter(name => /^step-\\d+\\.png$/.test(name))
-        .sort((a, b) => Number(a.match(/\\d+/)?.[0]) - Number(b.match(/\\d+/)?.[0]));
+        .filter(name => /^step-\d+\.png$/.test(name))
+        .sort((a, b) => Number(a.match(/\d+/)?.[0]) - Number(b.match(/\d+/)?.[0]));
       const manifest = {
         schemaVersion: 1,
         sessionId,
@@ -738,7 +738,7 @@ export class SessionManager {
   async readArtifact(sessionId: string, name: string): Promise<{ data: Buffer; contentType: string } | undefined> {
     if (!/^[0-9a-f-]{36}$/i.test(sessionId)) return undefined;
     if (!["trace.zip", "timeline.json", "manifest.json"].includes(name) &&
-        !/^step-\\d+\\.png$/.test(name)) return undefined;
+        !/^step-\d+\.png$/.test(name)) return undefined;
     try {
       const path = resolve(this.artifactRoot, sessionId, name);
       const info = await stat(path);
