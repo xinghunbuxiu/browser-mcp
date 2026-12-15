@@ -174,6 +174,16 @@ const server = createServer(async (req, res) => {
     return;
   }
 
+  const diagnosticsMatch = url.pathname.match(/^\\/v1\\/sessions\\/([0-9a-f-]{36})\\/diagnostics$/i);
+  if (req.method === "GET" && diagnosticsMatch) {
+    const rawLimit = Number(url.searchParams.get("limit") ?? 100);
+    const limit = Number.isInteger(rawLimit) ? Math.min(Math.max(rawLimit, 1), 300) : 100;
+    const types = url.searchParams.getAll("type");
+    const diagnostics = manager.listDiagnostics(diagnosticsMatch[1]!, { limit, types });
+    send(res, diagnostics ? 200 : 404, diagnostics ? { diagnostics } : { error: "session not found" });
+    return;
+  }
+
   const eventsMatch = url.pathname.match(/^\/v1\/sessions\/([0-9a-f-]{36})\/events$/i);
   if (req.method === "GET" && eventsMatch) {
     const events = manager.listEvents(eventsMatch[1]!);
