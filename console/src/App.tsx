@@ -4,7 +4,7 @@ import { ArrowLeft, ArrowRight, CircleHelp, Clock3, Globe2, Monitor, Smartphone,
 type Profile = "android" | "iphone";
 type ActionType = "click" | "fill" | "type" | "scroll" | "wait" | "select" | "press" | "click_at" | "drag" | "wheel";
 type TabItem = { tabId: string; url: string; title: string; active: boolean };
-type EventItem = { sequence?: number; occurredAt?: string; type?: string; action?: string; outcome?: string; url?: string; durationMs?: number };
+type EventItem = { sequence?: number; occurredAt?: string; type?: string; action?: string; outcome?: string; url?: string; durationMs?: number; screenshotAvailable?: boolean; error?: string };
 type DiagnosticItem = { eventId: string; occurredAt: string; tabId: string; type: "console" | "pageerror" | "request" | "response" | "requestfailed"; level?: string; message?: string; method?: string; url?: string; status?: number; durationMs?: number; failure?: string };
 type TraceManifest = { sessionId: string; profile: Profile; engine: string; createdAt: string; closedAt: string; traceAvailable: boolean; events: EventItem[]; diagnostics: DiagnosticItem[]; screenshots: { name: string; sizeBytes: number }[] };
 const API = "/api/lixh-browser";
