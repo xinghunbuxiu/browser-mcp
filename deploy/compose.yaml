@@ -150,9 +150,9 @@ services:
       - "127.0.0.1:4173:8080"
     read_only: true
     tmpfs:
-      - /var/cache/nginx:size=16m
-      - /var/run:size=4m
-      - /tmp:size=8m,noexec,nosuid
+      - /var/cache/nginx:size=16m,uid=101,gid=101
+      - /var/run:size=4m,uid=101,gid=101
+      - /tmp:size=8m,uid=101,gid=101,noexec,nosuid
     cap_drop: [ALL]
     security_opt:
       - no-new-privileges:true
