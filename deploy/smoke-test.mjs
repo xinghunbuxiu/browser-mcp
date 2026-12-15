@@ -228,7 +228,9 @@ const mcpNavigation = await callBrowserTool("lixh_browser_navigate", {
 });
 if (mcpNavigation.event?.outcome !== "success") throw new Error("MCP browser navigation did not succeed");
 const mcpSnapshot = await callBrowserTool("lixh_browser_snapshot", { session_id: mcpBrowserSessionId });
-const pageSnapshot = mcpSnapshot.snapshot;
+const pageSnapshot = mcpSnapshot.snapshot && typeof mcpSnapshot.snapshot === "object"
+  ? mcpSnapshot.snapshot
+  : mcpSnapshot;
 if (!pageSnapshot || !String(pageSnapshot.snapshot).includes("Example Domain") ||
     typeof pageSnapshot.snapshotId !== "string" || !Array.isArray(pageSnapshot.references)) {
   throw new Error("MCP accessibility snapshot did not return page structure and element references: " + JSON.stringify({
