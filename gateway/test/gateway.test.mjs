@@ -63,7 +63,7 @@ test("gateway authenticates users, proxies owned sessions and protects Worker to
   const launchGateway = () => {
     const child = spawn(process.execPath, ["src/index.mjs"], {
       cwd: new URL("..", import.meta.url),
-      env: { ...process.env, LIXH_BROWSER_GATEWAY_PORT: String(gatewayPort), LIXH_BROWSER_WORKER_URL: `http://127.0.0.1:${workerPort}`, LIXH_BROWSER_WORKER_TOKEN: "worker-secret", LIXH_BROWSER_BOOTSTRAP_USERNAME: "admin", LIXH_BROWSER_BOOTSTRAP_PASSWORD: "admin-password-strong", LIXH_BROWSER_RESOURCE_AUDIENCE: "https://resource.example/mcp", LIXH_BROWSER_OAUTH_ISSUER: "https://resource.example", LIXH_BROWSER_OAUTH_CIMD_ALLOWED_HOSTS: "chatgpt.com" },
+      env: { ...process.env, LIXH_BROWSER_GATEWAY_PORT: String(gatewayPort), LIXH_BROWSER_WORKER_URL: `http://127.0.0.1:${workerPort}`, LIXH_BROWSER_WORKER_TOKEN: "worker-secret", LIXH_BROWSER_BOOTSTRAP_USERNAME: "admin", LIXH_BROWSER_BOOTSTRAP_PASSWORD: "admin-password-strong", LIXH_BROWSER_RESOURCE_AUDIENCE: "https://resource.example/mcp", LIXH_BROWSER_OAUTH_ISSUER: "https://resource.example", LIXH_BROWSER_OAUTH_CIMD_ALLOWED_HOSTS: "chatgpt.com", LIXH_BROWSER_MAX_ACTIVE_SESSIONS_PER_USER: "2" },
       stdio: ["ignore", "pipe", "pipe"]
     });
     child.diagnosticOutput = "";
@@ -499,6 +499,17 @@ test("gateway authenticates users, proxies owned sessions and protects Worker to
   assert.equal(workerSessions.size, 0);
   const recreated = await fetch(base + "/api/lixh-browser/sessions", { method: "POST", headers, body: JSON.stringify({ profile: "android" }) });
   assert.equal(recreated.status, 201);
+  const concurrentCreates = await Promise.all([1, 2].map(() => fetch(base + "/api/lixh-browser/sessions", {
+    method: "POST", headers, body: JSON.stringify({ profile: "iphone" })
+  })));
+  assert.deepEqual(concurrentCreates.map(response => response.status).sort(), [201, 429],
+    "per-user session capacity must remain enforced across concurrent create requests");
+  const extraCreate = concurrentCreates.find(response => response.status === 201);
+  const extraSessionId = (await extraCreate.json()).session.sessionId;
+  const closeExtraSession = await fetch(base + "/api/lixh-browser/sessions/" + extraSessionId + "/close", {
+    method: "POST", headers
+  });
+  assert.equal(closeExtraSession.status, 200);
   const beforeWorkerRestart = await fetch(base + "/api/lixh-browser/sessions", { headers });
   const activeInventory = (await beforeWorkerRestart.json()).sessions;
   assert.equal(activeInventory.length, 1);
