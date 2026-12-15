@@ -74,7 +74,8 @@ export default function App() {
       if (r.event?.url) { setCurrentUrl(r.event.url); setAddress(r.event.url); }
       setScreenshotTick(Date.now());
       await refreshEvents();
-      setNotice(direction === "back" ? "已返回上一页" : "已前进到下一页");\n      await refreshDiagnostics();
+      setNotice(direction === "back" ? "已返回上一页" : "已前进到下一页");
+      await refreshDiagnostics();
     });
   }
   async function refreshEvents() { if (!sessionId) return; const r = await request(`/sessions/${sessionId}/events`); setEvents(r.events || []); }
