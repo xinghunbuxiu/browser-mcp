@@ -37,8 +37,15 @@ type ActiveSession = SessionSummary & {
   sequence: number;
 };
 
-const MAX_ACTIVE_SESSIONS = 8;
-const MAX_TABS_PER_SESSION = 5;
+function positiveIntegerSetting(name: string, fallback: number): number {
+  const raw = process.env[name];
+  if (raw === undefined || raw === "") return fallback;
+  const value = Number(raw);
+  if (!Number.isSafeInteger(value) || value < 1) throw new Error(`${name} must be a positive integer`);
+  return value;
+}
+const MAX_ACTIVE_SESSIONS = positiveIntegerSetting("LIXH_BROWSER_WORKER_MAX_SESSIONS", 8);
+const MAX_TABS_PER_SESSION = positiveIntegerSetting("LIXH_BROWSER_MAX_TABS_PER_SESSION", 5);
 const MAX_TIMELINE_EVENTS = 500;
 const NAVIGATION_TIMEOUT_MS = 30_000;
 const ACTION_TIMEOUT_MS = 10_000;
