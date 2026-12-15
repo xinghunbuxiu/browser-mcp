@@ -222,10 +222,10 @@ async function callWorkerImage(path, timeoutMs = 10_000) {
   const response = await fetch(workerUrl + path, {
     method: "GET",
     headers: { authorization: `Bearer ${workerToken}` },
-    signal: AbortSignal.timeout(10_000)
+    signal: AbortSignal.timeout(timeoutMs)
   });
   if (!response.ok) {
-    const data = await response.json().catch(() => ({ error: "worker screenshot failed" }));
+    const data = await response.json().catch(() => ({ error: "worker artifact request failed" }));
     return { status: response.status, data };
   }
   return { status: response.status, data: Buffer.from(await response.arrayBuffer()), contentType: response.headers.get("content-type") ?? "image/jpeg" };
