@@ -75,25 +75,40 @@ jobs:
         run: npm install --prefix console --no-audit --no-fund
       - name: Type-check and build Browser Console
         run: npm run build --prefix console
-      - name: Build Console container image
-        run: docker build -t lixh-browser-console console
 
-  deployment-config:
+  deployment-e2e:
     runs-on: ubuntu-latest
+    env:
+      LIXH_BROWSER_DATABASE_PASSWORD: lixh-ci-database-password-2026
+      LIXH_BROWSER_WORKER_TOKEN: lixh-ci-worker-token-2026-long-random-value
+      LIXH_BROWSER_BOOTSTRAP_USERNAME: admin
+      LIXH_BROWSER_BOOTSTRAP_PASSWORD: lixh-ci-bootstrap-password-2026
+      LIXH_BROWSER_RESOURCE_AUDIENCE: https://browser.test/mcp
+      LIXH_BROWSER_OAUTH_ISSUER: https://browser.test
+      LIXH_BROWSER_OAUTH_CIMD_ALLOWED_HOSTS: chatgpt.com
     steps:
       - uses: actions/checkout@v4
-      - name: Validate Compose deployment configuration
-        run: docker compose --env-file deploy/.env.example -f deploy/compose.yaml config --quiet
-
-  container-images:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - name: Build Browser Runtime image
-        run: docker build -f browser-runtime/Dockerfile -t lixh-browser-runtime browser-runtime
-      - name: Build Gateway image
-        run: docker build -f gateway/Dockerfile -t lixh-browser-gateway gateway
-      - name: Build MCP Server image
-        run: docker build -f Dockerfile -t lixh-browser-mcp .
-      - name: Build restricted egress proxy image
-        run: docker build -f egress/Dockerfile -t lixh-browser-egress egress
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Write isolated CI environment
+        run: |
+          cat > deploy/.env <<EOF
+          LIXH_BROWSER_DATABASE_PASSWORD=$LIXH_BROWSER_DATABASE_PASSWORD
+          LIXH_BROWSER_WORKER_TOKEN=$LIXH_BROWSER_WORKER_TOKEN
+          LIXH_BROWSER_BOOTSTRAP_USERNAME=$LIXH_BROWSER_BOOTSTRAP_USERNAME
+          LIXH_BROWSER_BOOTSTRAP_PASSWORD=$LIXH_BROWSER_BOOTSTRAP_PASSWORD
+          LIXH_BROWSER_RESOURCE_AUDIENCE=$LIXH_BROWSER_RESOURCE_AUDIENCE
+          LIXH_BROWSER_OAUTH_ISSUER=$LIXH_BROWSER_OAUTH_ISSUER
+          LIXH_BROWSER_OAUTH_CIMD_ALLOWED_HOSTS=$LIXH_BROWSER_OAUTH_CIMD_ALLOWED_HOSTS
+          EOF
+      - name: Build and start the complete Compose stack
+        run: docker compose --env-file deploy/.env -f deploy/compose.yaml up -d --build
+      - name: Exercise login, browser navigation, egress and screenshot through Console
+        run: node deploy/smoke-test.mjs
+      - name: Show service logs on failure
+        if: failure()
+        run: docker compose --env-file deploy/.env -f deploy/compose.yaml logs --no-color
+      - name: Stop stack and remove CI volumes
+        if: always()
+        run: docker compose --env-file deploy/.env -f deploy/compose.yaml down --volumes --remove-orphans
