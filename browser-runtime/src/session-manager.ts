@@ -707,6 +707,7 @@ export class SessionManager {
         closedAt: new Date().toISOString(),
         traceAvailable: traceStored,
         events: session.events,
+        diagnostics: session.diagnostics,
         screenshots: await Promise.all(screenshots.map(async name => ({
           name,
           sizeBytes: (await stat(resolve(session.artifactDirectory, name))).size
