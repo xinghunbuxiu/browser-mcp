@@ -10,7 +10,7 @@ permissions:
   contents: read
 
 jobs:
-  test:
+  mcp-server:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -19,3 +19,17 @@ jobs:
           node-version: 22
       - run: npm install --no-audit --no-fund
       - run: npm test
+
+  browser-runtime:
+    runs-on: ubuntu-latest
+    container:
+      image: mcr.microsoft.com/playwright:v1.57.0-noble
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Install Browser Runtime dependencies
+        run: npm install --prefix browser-runtime --no-audit --no-fund
+      - name: Build and test Chromium / WebKit runtime
+        run: npm test --prefix browser-runtime
