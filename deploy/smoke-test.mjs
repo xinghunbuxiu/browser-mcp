@@ -43,8 +43,10 @@ async function jsonRequest(path, method, cookie, body) {
 }
 
 await waitForStack();
+process.stdout.write("Console ingress health check passed.\\n");
 
 const loginResponse = await fetch(baseUrl + "/api/auth/login", {
+  signal: AbortSignal.timeout(10_000),
   method: "POST",
   headers: commonHeaders,
   body: JSON.stringify({
@@ -52,7 +54,8 @@ const loginResponse = await fetch(baseUrl + "/api/auth/login", {
     password: process.env.LIXH_BROWSER_BOOTSTRAP_PASSWORD
   })
 });
-if (!loginResponse.ok) throw new Error(`Gateway login failed: ${loginResponse.status}`);
+if (!loginResponse.ok) throw new Error(`Gateway login failed: ${loginResponse.status} ${await loginResponse.text()}`);
+process.stdout.write("Gateway login passed.\\n");
 const setCookies = loginResponse.headers.getSetCookie?.() ?? [loginResponse.headers.get("set-cookie") ?? ""];
 const sessionCookie = setCookies.map(value => value.split(";")[0]).find(value => value.startsWith("lixh_browser_console="));
 if (!sessionCookie) throw new Error("Gateway did not issue the Console session cookie");
@@ -60,6 +63,7 @@ if (!sessionCookie) throw new Error("Gateway did not issue the Console session c
 const created = await jsonRequest("/api/lixh-browser/sessions", "POST", sessionCookie, { profile: "android" });
 const browserSessionId = created.session?.sessionId;
 if (typeof browserSessionId !== "string") throw new Error("Browser Runtime did not create a session");
+process.stdout.write("Browser session creation passed.\\n");
 
 try {
   const navigation = await jsonRequest(
@@ -72,6 +76,8 @@ try {
     throw new Error("Browser Runtime navigation did not succeed");
   }
 
+  process.stdout.write("Browser navigation through egress proxy passed.\\n");
+
   const tabs = await jsonRequest(
     `/api/lixh-browser/sessions/${browserSessionId}/tabs`,
     "GET",
@@ -80,6 +86,8 @@ try {
   if (!Array.isArray(tabs.tabs) || tabs.tabs.length < 1 || !tabs.tabs[0].url.startsWith("https://example.com")) {
     throw new Error("Gateway did not return the navigated browser tab");
   }
+
+  process.stdout.write("Browser tab query passed.\\n");
 
   const screenshot = await fetch(
     `${baseUrl}/api/lixh-browser/sessions/${browserSessionId}/screenshot`,
