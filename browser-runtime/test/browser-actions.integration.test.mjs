@@ -52,6 +52,15 @@ test("real browser navigation, structured actions and JPEG screenshot work end-t
     assert.equal(navigation.outcome, "success");
     assert.equal(navigation.screenshotAvailable, true);
 
+    const accessibility = await manager.accessibilitySnapshot(session.sessionId);
+    assert.equal(accessibility.title, "Lixh Browser integration fixture");
+    assert.match(accessibility.snapshot, /Email/);
+    assert.match(accessibility.snapshot, /Continue/);
+    assert.equal(accessibility.truncated, false);
+    const boundedAccessibility = await manager.accessibilitySnapshot(session.sessionId, 1000);
+    assert.ok(boundedAccessibility.snapshot.length <= 1000);
+    assert.equal(boundedAccessibility.truncated, true);
+
     const secondNavigation = await manager.navigate(session.sessionId, fixtureUrl + "second");
     assert.equal(secondNavigation.outcome, "success");
     const back = await manager.traverseHistory(session.sessionId, "back");
