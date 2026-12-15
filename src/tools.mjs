@@ -103,6 +103,11 @@ export function registerBrowserTools(server, gateway, token, authChallenge) {
     { session_id: sessionId }, "browser.sessions.read",
     ({ session_id }) => call(`${sessionPath(session_id)}/events`));
 
+  registerTool("lixh_browser_snapshot",
+    "Read a bounded accessibility snapshot of the active page. Returns semantic roles, accessible names and page structure without executing page scripts.",
+    { session_id: sessionId, max_chars: z.number().int().min(1000).max(20000).optional() }, "browser.sessions.read",
+    ({ session_id, max_chars }) => call(`${sessionPath(session_id)}/snapshot${max_chars ? `?max_chars=${max_chars}` : ""}`));
+
   registerTool("lixh_browser_screenshot",
     "Capture the current viewport of your active browser tab.",
     { session_id: sessionId }, "browser.sessions.read",
