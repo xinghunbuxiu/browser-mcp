@@ -1,0 +1,116 @@
+import { useEffect, useState, type FormEvent } from "react";
+import { ArrowLeft, ArrowRight, CircleHelp, Clock3, Globe2, Monitor, Smartphone, TabletSmartphone, ShieldCheck, Play, RotateCw, X } from "lucide-react";
+
+type Profile = "android" | "iphone";
+type ActionType = "click" | "fill" | "type" | "scroll" | "wait" | "select" | "press" | "click_at" | "drag" | "wheel";
+type TabItem = { tabId: string; url: string; title: string; active: boolean };
+type EventItem = { sequence?: number; occurredAt?: string; type?: string; action?: string; outcome?: string; url?: string; durationMs?: number };
+const API = "/api/lixh-browser";
+function authorizationReturnTarget(): string | null {
+  const value = new URLSearchParams(window.location.search).get("return_to");
+  if (!value) return null;
+  try {
+    const target = new URL(value, window.location.origin);
+    if (target.origin !== window.location.origin || target.pathname !== "/oauth/authorize") return null;
+    return target.pathname + target.search;
+  } catch {
+    return null;
+  }
+}
+async function request(path: string, init?: RequestInit) {
+  const target = path.startsWith("/auth/") ? "/api" + path : API + path;
+  const response = await fetch(target, { credentials: "same-origin", ...init, headers: { "content-type": "application/json", ...init?.headers } });
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok) throw new Error(data.error || `请求失败 (${response.status})`);
+  return data;
+}
+export default function App() {
+  const [authenticated, setAuthenticated] = useState<boolean | null>(null);
+  const [username, setUsername] = useState("admin");
+  const [password, setPassword] = useState("");
+  const [authorizationReturnTo] = useState(authorizationReturnTarget);
+  const [profile, setProfile] = useState<Profile>("android");
+  const [address, setAddress] = useState("https://example.com/");
+  const [sessionId, setSessionId] = useState("");
+  const [events, setEvents] = useState<EventItem[]>([]);
+  const [tabs, setTabs] = useState<TabItem[]>([]);
+  const [busy, setBusy] = useState(false);
+  const [notice, setNotice] = useState("控制台界面已就绪，等待连接安全网关。");
+  const [currentUrl, setCurrentUrl] = useState("");
+  const [screenshotTick, setScreenshotTick] = useState(0);
+  const [screenshotError, setScreenshotError] = useState(false);
+  const [actionType, setActionType] = useState<ActionType>("click");
+  const [selector, setSelector] = useState("");
+  const [actionValue, setActionValue] = useState("");
+  const [coordX, setCoordX] = useState("100");
+  const [coordY, setCoordY] = useState("100");
+  const [coordEndX, setCoordEndX] = useState("180");
+  const [coordEndY, setCoordEndY] = useState("180");
+  const [wheelDeltaX, setWheelDeltaX] = useState("0");
+  const [wheelDeltaY, setWheelDeltaY] = useState("600");
+  useEffect(() => {
+    setScreenshotError(false);
+    setTabs([]);
+    if (!sessionId) { setScreenshotTick(0); return; }
+    const syncTabs = () => request(`/sessions/${sessionId}/tabs`).then(r => setTabs(r.tabs || [])).catch(() => undefined);
+    setScreenshotTick(Date.now());
+    void syncTabs();
+    const timer = window.setInterval(() => { setScreenshotTick(Date.now()); void syncTabs(); }, 1500);
+    return () => window.clearInterval(timer);
+  }, [sessionId]);
+  useEffect(() => { fetch("/api/auth/me", { credentials: "same-origin" }).then(r => r.json()).then(async d => { setAuthenticated(!!d.authenticated); if (d.authenticated) { const r = await request("/sessions"); const first = r.sessions?.[0]; if (first) { setSessionId(first.sessionId); setProfile(first.profile); } } }).catch(() => setAuthenticated(false)); }, []);
+  async function login(e: FormEvent) { e.preventDefault(); await run(async () => { await request("/auth/login", { method: "POST", body: JSON.stringify({ username, password }) }); setPassword(""); if (authorizationReturnTo) { window.location.replace(authorizationReturnTo); return; } setAuthenticated(true); setNotice("登录成功"); }); }
+  async function logout() { await run(async () => { await request("/auth/logout", { method: "POST" }); setAuthenticated(false); setSessionId(""); setEvents([]); setTabs([]); }); }
+  async function run(task: () => Promise<void>) { setBusy(true); setNotice(""); try { await task(); } catch (e) { setNotice(e instanceof Error ? e.message : "操作失败"); } finally { setBusy(false); } }
+  async function createSession() { await run(async () => { const r = await request("/sessions", { method: "POST", body: JSON.stringify({ profile }) }); setSessionId(r.session?.sessionId || ""); setCurrentUrl(""); setEvents([]); setNotice("会话已创建"); }); }
+  async function navigate() { if (!sessionId) return setNotice("请先创建会话"); await run(async () => { await request(`/sessions/${sessionId}`, { method: "POST", body: JSON.stringify({ url: address }) }); setCurrentUrl(address); await refreshEvents(); }); }
+  async function historyNavigate(direction: "back" | "forward") {
+    if (!sessionId) return;
+    await run(async () => {
+      const r = await request("/sessions/" + sessionId + "/" + direction, { method: "POST" });
+      if (r.event?.url) { setCurrentUrl(r.event.url); setAddress(r.event.url); }
+      setScreenshotTick(Date.now());
+      await refreshEvents();
+      setNotice(direction === "back" ? "已返回上一页" : "已前进到下一页");
+    });
+  }
+  async function refreshEvents() { if (!sessionId) return; const r = await request(`/sessions/${sessionId}/events`); setEvents(r.events || []); }
+  async function createTab() { if (!sessionId) return; await run(async () => { await request(`/sessions/${sessionId}/tabs`, { method: "POST" }); const r = await request(`/sessions/${sessionId}/tabs`); setTabs(r.tabs || []); setScreenshotTick(Date.now()); }); }
+  async function activateTab(tabId: string) { if (!sessionId) return; await run(async () => { const r = await request(`/sessions/${sessionId}/tabs/${tabId}/activate`, { method: "POST" }); setTabs(r.tabs || []); const active = (r.tabs || []).find((tab: TabItem) => tab.active); if (active?.url && active.url !== "about:blank") { setAddress(active.url); setCurrentUrl(active.url); } setScreenshotTick(Date.now()); }); }
+  async function closeTab(tabId: string) { if (!sessionId) return; await run(async () => { const r = await request(`/sessions/${sessionId}/tabs/${tabId}/close`, { method: "POST" }); setTabs(r.tabs || []); setScreenshotTick(Date.now()); }); }
+  async function executeAction(e: FormEvent) { e.preventDefault(); if (!sessionId) return; await run(async () => { const needsValue = ["fill", "type", "select", "press"].includes(actionType); const coordinate = actionType === "click_at" || actionType === "drag"; const wheel = actionType === "wheel"; await request(`/sessions/${sessionId}/actions`, { method: "POST", body: JSON.stringify({ type: actionType, ...(wheel ? { deltaX: Number(wheelDeltaX), deltaY: Number(wheelDeltaY) } : coordinate ? { x: Number(coordX), y: Number(coordY), ...(actionType === "drag" ? { toX: Number(coordEndX), toY: Number(coordEndY) } : {}) } : { selector }), ...(needsValue ? { value: actionValue } : {}) }) }); await refreshEvents(); setNotice("操作已提交"); }); }
+  async function closeSession() { if (!sessionId) return; await run(async () => { await request(`/sessions/${sessionId}/close`, { method: "POST" }); setSessionId(""); setCurrentUrl(""); setEvents([]); setTabs([]); setNotice("会话已关闭"); }); }
+  if (authenticated === null) return <main className="shell"><div className="auth-loading">正在验证登录状态…</div></main>;
+  if (!authenticated) return <main className="shell auth-shell"><form className="login-card" onSubmit={login}><div className="brand-mark">L</div><div className="eyebrow">LIXH BROWSER CLOUD</div><h1>登录控制台</h1><p>使用账户凭据访问云端浏览器。</p><label>用户名<input type="text" value={username} onChange={e => setUsername(e.target.value)} autoComplete="username" required /></label><label>密码<input type="password" value={password} onChange={e => setPassword(e.target.value)} autoComplete="current-password" required /></label><button className="primary" disabled={busy || !password}>登录</button>{notice && <div className="auth-error">{notice}</div>}</form></main>;
+  return <main className="shell">
+    <header className="topbar"><a className="brand"><span className="brand-mark">L</span><span>Lixh Browser <small>CLOUD BROWSER</small></span></a><div className="top-status"><span className="status-dot"/>{sessionId ? "会话已建立" : "等待连接"}<span className="divider"/> <ShieldCheck size={15}/> 安全网关 <button className="logout-button" onClick={logout} disabled={busy}>退出</button></div></header>
+    <section className="workspace">
+      <aside className="sidebar"><div className="side-heading">运行环境</div><button className={profile === "android" ? "device active" : "device"} onClick={() => setProfile("android")}><Smartphone/><span><b>Android 模拟</b><small>Chromium · Pixel 7</small></span></button><button className={profile === "iphone" ? "device active" : "device"} onClick={() => setProfile("iphone")}><TabletSmartphone/><span><b>iPhone 模拟</b><small>WebKit · iPhone 13</small></span></button><div className="side-note"><ShieldCheck size={16}/><span>独立浏览上下文<br/>Cookie / Storage 隔离</span></div><div className="session-card"><div className="side-heading">当前会话</div><div className="session-id">{sessionId || "尚未创建"}</div><button className="outline full" disabled={busy || !sessionId} onClick={closeSession}><X size={14}/> 关闭会话</button></div></aside>
+      <section className="main-panel"><div className="page-title"><div><div className="eyebrow">REMOTE BROWSER SESSION</div><h1>云端浏览器</h1><p>在 PC 浏览器中创建并管理隔离的移动浏览会话。</p></div><button className="primary" disabled={busy || !!sessionId} onClick={createSession}><Play size={15}/> 创建会话</button></div>
+        <div className="browser"><div className="browser-toolbar"><div className="nav-icons"><button disabled={!sessionId || busy} onClick={() => historyNavigate("back")} title="后退"><ArrowLeft/></button><button disabled={!sessionId || busy} onClick={() => historyNavigate("forward")} title="前进"><ArrowRight/></button><button disabled={!sessionId || busy} onClick={navigate}><RotateCw/></button></div><form className="address" onSubmit={e => { e.preventDefault(); navigate(); }}><Globe2 size={15}/><input value={address} onChange={e => setAddress(e.target.value)} placeholder="输入 https:// 网站地址" /><button disabled={!sessionId || busy} aria-label="打开网址"><ArrowRight size={16}/></button></form><button className="icon-button" title="刷新事件" disabled={!sessionId || busy} onClick={() => run(refreshEvents)}><Clock3/></button></div>
+          <div className="tab-strip">
+            <div className="tab-list">{tabs.map(tab => <div className={tab.active ? "browser-tab active" : "browser-tab"} key={tab.tabId}>
+              <button className="tab-select" onClick={() => activateTab(tab.tabId)} disabled={busy} title={tab.url}>{tab.title || (tab.url === "about:blank" ? "新标签页" : tab.url)}</button>
+              <button className="tab-close" onClick={() => closeTab(tab.tabId)} disabled={busy || tabs.length <= 1} aria-label="关闭标签页">×</button>
+            </div>)}</div>
+            <button className="new-tab" onClick={createTab} disabled={!sessionId || busy || tabs.length >= 5} title="新建标签页">＋</button>
+          </div>
+          <div className="viewport">{sessionId && screenshotTick ? <><img className="live-screenshot" src={`/api/lixh-browser/sessions/${sessionId}/screenshot?t=${screenshotTick}`} alt="云端浏览器当前页面截图" onError={() => setScreenshotError(true)} onLoad={() => setScreenshotError(false)} />{screenshotError && <div className="screenshot-warning"><CircleHelp size={22}/><b>暂时无法获取页面画面</b><span>正在自动重试；请检查 Worker 会话和网关连接。</span></div>}</> : <div className="empty-state"><div className="screen-icon"><Monitor size={30}/></div><h2>{sessionId ? "会话已就绪" : "准备启动云端浏览器"}</h2><p>{sessionId ? "打开网页后，云端画面会每 1.5 秒刷新一次。" : "选择左侧设备配置，然后创建一个隔离会话。"}</p>{currentUrl && <span className="current-url">{currentUrl}</span>}<span className="sim-label">{profile === "android" ? "ANDROID · PIXEL 7" : "IOS · IPHONE 13"}</span></div>}</div>
+          <div className="browser-footer"><span><span className="status-dot"/> {sessionId ? "Worker session active" : "No active session"}</span><span>截图轮询 · 1.5 秒</span></div>
+        </div>
+        <form className="action-bar" onSubmit={executeAction}>
+          <div className="action-title"><b>页面操作</b><span>CSS Selector 定位、键盘按键与视口坐标点击</span></div>
+          <select aria-label="操作类型" value={actionType} onChange={e => setActionType(e.target.value as ActionType)}>
+            <option value="click">点击 Click</option><option value="fill">填入 Fill</option><option value="type">逐字输入 Type</option><option value="scroll">滚动到元素 Scroll</option><option value="wait">等待元素 Wait</option><option value="select">下拉选择 Select</option><option value="press">键盘按键 Press</option><option value="click_at">坐标点击 Click at</option><option value="drag">鼠标拖动 Drag</option><option value="wheel">滚轮 Wheel</option>
+          </select>
+          {actionType === "wheel" ? <><input type="number" min="-2000" max="2000" step="1" value={wheelDeltaX} onChange={e => setWheelDeltaX(e.target.value)} placeholder="水平滚动 ΔX" required/><input type="number" min="-2000" max="2000" step="1" value={wheelDeltaY} onChange={e => setWheelDeltaY(e.target.value)} placeholder="垂直滚动 ΔY" required/></> : actionType === "click_at" || actionType === "drag" ? <><input type="number" min="0" max="5000" value={coordX} onChange={e => setCoordX(e.target.value)} placeholder="起点 X" required/><input type="number" min="0" max="5000" value={coordY} onChange={e => setCoordY(e.target.value)} placeholder="起点 Y" required/>{actionType === "drag" && <><input type="number" min="0" max="5000" value={coordEndX} onChange={e => setCoordEndX(e.target.value)} placeholder="终点 X" required/><input type="number" min="0" max="5000" value={coordEndY} onChange={e => setCoordEndY(e.target.value)} placeholder="终点 Y" required/></>}</> : <input value={selector} onChange={e => setSelector(e.target.value)} placeholder="CSS Selector，例如 button#continue" required maxLength={256}/>}
+          {["fill", "type", "select", "press"].includes(actionType) && (actionType === "press" ? <select aria-label="键盘按键" value={actionValue} onChange={e => setActionValue(e.target.value)}><option value="">选择按键</option>{["Enter","Escape","Tab","Shift+Tab","Control+A","Control+C","Control+V","Control+X","Backspace","Delete","ArrowUp","ArrowDown","ArrowLeft","ArrowRight","Home","End","PageUp","PageDown","Space"].map(key => <option key={key} value={key}>{key}</option>)}</select> : <input value={actionValue} onChange={e => setActionValue(e.target.value)} placeholder="输入值" maxLength={2048} required/>)}
+          <button className="primary" disabled={!sessionId || busy || (actionType === "wheel" ? (wheelDeltaX === "" || wheelDeltaY === "" || (!Number(wheelDeltaX) && !Number(wheelDeltaY)) || Math.abs(Number(wheelDeltaX)) > 2000 || Math.abs(Number(wheelDeltaY)) > 2000) : (actionType === "click_at" || actionType === "drag") ? (coordX === "" || coordY === "" || (actionType === "drag" && (coordEndX === "" || coordEndY === ""))) : (!selector.trim() || (actionType === "press" && !actionValue)))}>执行</button>
+        </form>
+        {notice && <div className="notice"><CircleHelp size={16}/>{notice}</div>}
+        <div className="bottom-grid"><section className="panel-card"><div className="card-head"><div><h3>操作记录</h3><p>当前会话的导航与动作事件</p></div><button className="text-button" disabled={!sessionId || busy} onClick={() => run(refreshEvents)}>刷新记录</button></div>{events.length ? <div className="event-list">{events.map((ev,i)=><div className="event" key={ev.sequence ?? i}><span className={ev.outcome === "success" ? "event-mark ok" : "event-mark"}>{ev.outcome === "success" ? "✓" : "!"}</span><div><b>{ev.action || ev.type || "event"}</b><small>{ev.url || "—"}</small></div><time>{ev.durationMs ?? 0} ms</time></div>)}</div> : <div className="quiet-empty">暂无事件记录</div>}</section><section className="panel-card"><div className="card-head"><div><h3>会话信息</h3><p>隔离环境与安全状态</p></div></div><div className="info-row"><span>运行配置</span><b>{profile === "android" ? "Android / Chromium" : "iPhone / WebKit"}</b></div><div className="info-row"><span>网络策略</span><b className="muted">HTTPS 限制 · SSRF 检查</b></div><div className="info-row"><span>会话存储</span><b>独立 BrowserContext</b></div><div className="info-row"><span>实时画面</span><b className="muted">截图轮询（非视频流）</b></div></section></div>
+      </section>
+    </section>
+    <footer>Lixh Browser Cloud · 移动浏览器模拟不等同于真实 Android / iOS 或微信客户端。</footer>
+  </main>;
+}

@@ -63,3 +63,15 @@ jobs:
         run: npm install --prefix gateway --no-audit --no-fund
       - name: Test Gateway, OAuth and Gateway-to-MCP integration
         run: npm test --prefix gateway
+
+  console:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Install Console dependencies
+        run: npm install --prefix console --no-audit --no-fund
+      - name: Type-check and build Browser Console
+        run: npm run build --prefix console

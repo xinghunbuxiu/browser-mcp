@@ -2,9 +2,11 @@
 
 Lixh Browser is a browser execution service with a GPT-facing MCP adapter.
 
-This repository is being migrated in stages from the original platform repository. It currently contains two independent runtime components:
+This repository is being migrated in stages from the original platform repository. It currently contains these components:
 
 - `browser-runtime/` — Playwright service that launches Chromium and WebKit, owns browser contexts, tabs, navigation, actions and screenshots.
+- `gateway/` — identity, OAuth, session ownership and the authorized backend entry point.
+- `console/` — React + Vite PC console for login, session management, browser navigation, screenshots and validated actions.
 - `src/` — MCP Streamable HTTP adapter. It authenticates tool calls through the Gateway and delegates browser operations; it does not launch browsers itself.
 
 ## Component ownership
@@ -14,10 +16,10 @@ This repository is being migrated in stages from the original platform repositor
 | Browser Runtime | `browser-runtime/` | Migrated; prototype limitations remain |
 | MCP Server | `src/` | Migrated and independently tested |
 | Gateway / OAuth / identity | `gateway/` | Migrated; integration CI passed |
-| Browser Console | Original platform repository, `cloud/console/` | Migration pending |
+| Browser Console | `console/` | Migrated; build/typecheck CI added |
 | Deployment stack | Original platform repository, `cloud/deploy/` | Migration pending |
 
-The old platform repository remains the integration/deployment source until Console and deployment configuration are migrated and the complete stack is verified. The old Worker copy must not be deleted before that cutover.
+The old platform repository remains the integration/deployment source until deployment configuration is migrated and the complete stack is verified. The old Console and Worker copies must not be deleted before that cutover.
 
 ## Browser Runtime
 
@@ -55,9 +57,9 @@ The Gateway owns user identity, login sessions, OAuth 2.1 authorization, token v
 ```sh
 cd gateway
 npm install
-LIXH_BROWSER_DATABASE_URL='postgresql://user:password@127.0.0.1:5432/lixh_browser' \\
-LIXH_BROWSER_WORKER_TOKEN='replace-with-a-long-random-secret' \\
-LIXH_BROWSER_BOOTSTRAP_PASSWORD='replace-with-a-unique-password' \\
+LIXH_BROWSER_DATABASE_URL='postgresql://user:password@127.0.0.1:5432/lixh_browser' \
+LIXH_BROWSER_WORKER_TOKEN='replace-with-a-long-random-secret' \
+LIXH_BROWSER_BOOTSTRAP_PASSWORD='replace-with-a-unique-password' \
 npm start
 ```
 
@@ -68,6 +70,28 @@ Run Gateway unit and integration tests with PostgreSQL available and root MCP de
 ```sh
 npm install
 cd gateway && npm install && npm test
+```
+
+## Browser Console
+
+Requirements: Node.js 22+.
+
+Start Browser Runtime and Gateway first. Configure Gateway secrets as described in [Gateway README](gateway/README.md), then run:
+
+```sh
+cd console
+npm install
+npm run dev
+```
+
+Vite listens on `127.0.0.1:4173` and proxies `/api` to Gateway at `127.0.0.1:4319`. The Console uses the Gateway's HttpOnly login cookie; the Browser Runtime bearer token is never sent to the browser UI.
+
+The page preview is authenticated JPEG screenshot polling every 1.5 seconds, not a video stream or WebRTC. Device profiles emulate browser characteristics and are not physical Android/iOS devices.
+
+Build and type-check:
+
+```sh
+npm run build --prefix console
 ```
 
 ## MCP Server
