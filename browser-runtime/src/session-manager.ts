@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { mkdir, rm } from "node:fs/promises";
+import { mkdir, readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { chromium, devices, webkit, type Browser, type BrowserContext, type Page, type Request } from "playwright";
 import { validateExternalUrl } from "./safe-url.js";
@@ -695,9 +695,60 @@ export class SessionManager {
       } finally {
         await session.context.close().catch(() => undefined);
       }
+      const screenshots = (await readdir(session.artifactDirectory))
+        .filter(name => /^step-\\d+\\.png$/.test(name))
+        .sort((a, b) => Number(a.match(/\\d+/)?.[0]) - Number(b.match(/\\d+/)?.[0]));
+      const manifest = {
+        schemaVersion: 1,
+        sessionId,
+        profile: session.profile,
+        engine: session.engine,
+        createdAt: session.createdAt,
+        closedAt: new Date().toISOString(),
+        traceAvailable: traceStored,
+        events: session.events,
+        screenshots: await Promise.all(screenshots.map(async name => ({
+          name,
+          sizeBytes: (await stat(resolve(session.artifactDirectory, name))).size
+        })))
+      };
+      await writeFile(resolve(session.artifactDirectory, "timeline.json"),
+        JSON.stringify({ schemaVersion: 1, sessionId, events: session.events }, null, 2),
+        { mode: 0o600 });
+      await writeFile(resolve(session.artifactDirectory, "manifest.json"),
+        JSON.stringify(manifest, null, 2),
+        { mode: 0o600 });
       return { closed: true, traceStored };
     } finally {
       this.pendingCloses -= 1;
+    }
+  }
+
+  async readArtifactManifest(sessionId: string): Promise<Record<string, unknown> | undefined> {
+    if (!/^[0-9a-f-]{36}$/i.test(sessionId)) return undefined;
+    try {
+      const raw = await readFile(resolve(this.artifactRoot, sessionId, "manifest.json"), "utf8");
+      const manifest = JSON.parse(raw) as Record<string, unknown>;
+      return manifest.sessionId === sessionId ? manifest : undefined;
+    } catch {
+      return undefined;
+    }
+  }
+
+  async readArtifact(sessionId: string, name: string): Promise<{ data: Buffer; contentType: string } | undefined> {
+    if (!/^[0-9a-f-]{36}$/i.test(sessionId)) return undefined;
+    if (!["trace.zip", "timeline.json", "manifest.json"].includes(name) &&
+        !/^step-\\d+\\.png$/.test(name)) return undefined;
+    try {
+      const path = resolve(this.artifactRoot, sessionId, name);
+      const info = await stat(path);
+      if (!info.isFile() || info.size > 50 * 1024 * 1024) return undefined;
+      const data = await readFile(path);
+      const contentType = name.endsWith(".zip") ? "application/zip" :
+        name.endsWith(".png") ? "image/png" : "application/json; charset=utf-8";
+      return { data, contentType };
+    } catch {
+      return undefined;
     }
   }
 
