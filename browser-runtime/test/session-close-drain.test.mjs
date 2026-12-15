@@ -30,6 +30,8 @@ test("closing a session drains an in-flight navigation before stopping its trace
   );
   try {
     const session = await manager.create("android");
+    assert.equal(await manager.deleteArtifacts(session.sessionId), false,
+      "artifact deletion must refuse an active BrowserContext");
     const tabCreates = await Promise.allSettled(
       Array.from({ length: 8 }, () => manager.createTab(session.sessionId))
     );
@@ -74,6 +76,14 @@ test("closing a session drains an in-flight navigation before stopping its trace
     assert.equal(await manager.pruneArtifacts(Date.now() + 25 * 60 * 60 * 1000), 1,
       "archived artifacts must be removed after the configured retention window");
     assert.equal(await manager.readArtifactManifest(session.sessionId), undefined);
+    const deletableSession = await manager.create("android");
+    const deletableClose = await manager.close(deletableSession.sessionId);
+    assert.equal(deletableClose.closed, true);
+    assert.ok(await manager.readArtifactManifest(deletableSession.sessionId));
+    assert.equal(await manager.deleteArtifacts(deletableSession.sessionId), true,
+      "an explicitly deleted archive must remove its artifact directory");
+    assert.equal(await manager.readArtifactManifest(deletableSession.sessionId), undefined);
+
   } finally {
     releaseResponse();
     await manager.shutdown();

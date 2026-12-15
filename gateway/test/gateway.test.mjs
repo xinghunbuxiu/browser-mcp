@@ -452,6 +452,9 @@ test("gateway authenticates users, proxies owned sessions and protects Worker to
   const archivesPage = await archivesResponse.json();
   assert.ok(archivesPage.archives.some(archive => archive.sessionId === consoleSessionId));
   assert.equal(archivesPage.archives.find(archive => archive.sessionId === consoleSessionId).traceAvailable, true);
+  assert.ok(archivesPage.archives.find(archive => archive.sessionId === consoleSessionId).expiresAt);
+  assert.equal(archivesPage.hasMore, false);
+
   const traceZipResponse = await fetch(base + "/api/lixh-browser/sessions/" + consoleSessionId + "/artifacts/trace.zip", { headers });
   assert.equal(traceZipResponse.status, 200);
   assert.match(traceZipResponse.headers.get("content-type"), /application\/zip/);
@@ -489,6 +492,8 @@ test("gateway authenticates users, proxies owned sessions and protects Worker to
   const bobArchives = await fetch(base + "/api/lixh-browser/archives", { headers: bobHeaders });
   assert.equal(bobArchives.status, 200);
   assert.equal((await bobArchives.json()).archives.length, 0, "archive listing must be scoped to the authenticated owner");
+  const bobDeleteArchive = await fetch(base + "/api/lixh-browser/archives/" + consoleSessionId, { method: "DELETE", headers: bobHeaders });
+  assert.equal(bobDeleteArchive.status, 404, "a different user must not delete another user's archive");
   const bobTrace = await fetch(base + "/api/lixh-browser/sessions/" + consoleSessionId + "/artifacts/trace.zip", { headers: bobHeaders });
   assert.equal(bobTrace.status, 404, "trace artifacts must remain inaccessible to other users");
   const bobSessions = await fetch(base + "/api/lixh-browser/sessions", { headers: bobHeaders });
@@ -498,6 +503,9 @@ test("gateway authenticates users, proxies owned sessions and protects Worker to
   const deleteArchive = await fetch(base + "/api/lixh-browser/archives/" + consoleSessionId, { method: "DELETE", headers });
   assert.equal(deleteArchive.status, 200);
   assert.equal((await deleteArchive.json()).deleted, true);
+  const repeatDeleteArchive = await fetch(base + "/api/lixh-browser/archives/" + consoleSessionId, { method: "DELETE", headers });
+  assert.equal(repeatDeleteArchive.status, 200, "artifact deletion must preserve the closed ownership record and remain idempotent");
+
   const archivesAfterDelete = await fetch(base + "/api/lixh-browser/archives", { headers });
   assert.equal((await archivesAfterDelete.json()).archives.length, 0, "deleted artifact directories must disappear from archive history");
   const bobAdminList = await fetch(base + "/api/admin/users", { headers: bobHeaders });
