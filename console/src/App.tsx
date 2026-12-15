@@ -43,6 +43,11 @@ export default function App() {
   const [archivesHasMore, setArchivesHasMore] = useState(false);
   const [archivesLoading, setArchivesLoading] = useState(false);
   const [diagnosticFilter, setDiagnosticFilter] = useState<"all" | "console" | "network">("all");
+  const [traceSearch, setTraceSearch] = useState("");
+  const [traceEventFilter, setTraceEventFilter] = useState<"all" | "navigation" | "action" | "failed">("all");
+  const [traceDiagnosticFilter, setTraceDiagnosticFilter] = useState<"all" | "errors" | "console" | "network">("all");
+  const [showScreenshotGallery, setShowScreenshotGallery] = useState(false);
+  const [selectedScreenshot, setSelectedScreenshot] = useState<string | null>(null);
   const [tabs, setTabs] = useState<TabItem[]>([]);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState("控制台界面已就绪，等待连接安全网关。");
@@ -203,32 +208,101 @@ export default function App() {
         {traceManifest && <section className="panel-card trace-viewer">
           <div className="card-head">
             <div><h3>操作追踪</h3><p>{traceManifest.profile === "android" ? "Android / Chromium" : "iPhone / WebKit"} · {traceManifest.events.length} 个操作 · {traceManifest.diagnostics.length} 条诊断</p></div>
-            {traceManifest.traceAvailable && <a className="text-button" href={`${API}/sessions/${traceManifest.sessionId}/artifacts/trace.zip`} download="lixh-trace.zip">下载 Playwright Trace</a>}
+            <div className="trace-header-actions">
+              <button className="text-button" onClick={() => setShowScreenshotGallery(value => !value)}>{showScreenshotGallery ? "收起截图库" : \`截图库（\${traceManifest.screenshots.length}）\`}</button>
+              {traceManifest.traceAvailable && <a className="text-button" href={API + "/sessions/" + traceManifest.sessionId + "/artifacts/trace.zip"} download="lixh-trace.zip">下载 Playwright Trace</a>}
+            </div>
           </div>
           <div className="trace-warning"><ShieldCheck size={14}/> Trace 可能包含网页 DOM、页面内容和网络元数据。下载后请妥善保管。</div>
+          <div className="trace-tools">
+            <input aria-label="搜索追踪内容" value={traceSearch} onChange={event => setTraceSearch(event.target.value)} placeholder="搜索操作、URL、错误、请求…" />
+            <div className="trace-filter-group" aria-label="操作筛选">
+              {([["all","全部操作"],["navigation","导航"],["action","交互"],["failed","失败"]] as const).map(([value,label]) => <button key={value} className={traceEventFilter === value ? "active" : ""} onClick={() => setTraceEventFilter(value)}>{label}</button>)}
+            </div>
+          </div>
+          {showScreenshotGallery && <div className="trace-gallery">
+            <div className="trace-gallery-heading"><b>步骤截图</b><span>{traceManifest.screenshots.length} 张 · 选择图片可放大查看</span></div>
+            {traceManifest.screenshots.length ? <div className="trace-gallery-grid">
+              {traceManifest.screenshots.map(screenshot => <button className="trace-gallery-item" key={screenshot.name} onClick={() => setSelectedScreenshot(screenshot.name)}>
+                <img loading="lazy" src={API + "/sessions/" + traceManifest.sessionId + "/artifacts/" + screenshot.name} alt={"步骤截图 " + screenshot.name} />
+                <span>{screenshot.name.replace(/^step-/, "步骤 ").replace(/\.png$/, "")}</span>
+              </button>)}
+            </div> : <div className="quiet-empty">这份归档没有步骤截图。</div>}
+          </div>}
           <div className="trace-layout">
             <div className="trace-steps">
-              {traceManifest.events.map((event, index) => <article className="trace-step" key={event.sequence ?? index}>
+              <div className="trace-section-heading"><b>操作时间线</b><span>{traceManifest.events.filter(event => {
+                const query = traceSearch.trim().toLowerCase();
+                const textMatch = !query || [event.action, event.type, event.url, event.error].some(value => (value || "").toLowerCase().includes(query));
+                const kindMatch = traceEventFilter === "all" || (traceEventFilter === "failed" ? event.outcome === "failed" || !!event.error : event.type === traceEventFilter);
+                return textMatch && kindMatch;
+              }).length} / {traceManifest.events.length}</span></div>
+              {traceManifest.events.filter(event => {
+                const query = traceSearch.trim().toLowerCase();
+                const textMatch = !query || [event.action, event.type, event.url, event.error].some(value => (value || "").toLowerCase().includes(query));
+                const kindMatch = traceEventFilter === "all" || (traceEventFilter === "failed" ? event.outcome === "failed" || !!event.error : event.type === traceEventFilter);
+                return textMatch && kindMatch;
+              }).map((event, index) => <article className="trace-step" key={event.sequence ?? index}>
                 <div className={event.outcome === "success" ? "trace-step-marker ok" : "trace-step-marker"}>{event.sequence ?? index + 1}</div>
                 <div className="trace-step-content">
                   <div className="trace-step-heading"><b>{event.action || event.type || "操作"}</b><span>{event.durationMs ?? 0} ms</span></div>
                   <small>{event.url || "—"}</small>
                   {event.error && <small className="trace-error">{event.error}</small>}
-                  {event.screenshotAvailable && <img className="trace-screenshot" loading="lazy" src={`${API}/sessions/${traceManifest.sessionId}/artifacts/step-${event.sequence}.png`} alt={`操作步骤 ${event.sequence} 页面截图`}/>}
+                  {event.screenshotAvailable && <button className="trace-inline-screenshot" onClick={() => setSelectedScreenshot("step-" + event.sequence + ".png")}><img className="trace-screenshot" loading="lazy" src={API + "/sessions/" + traceManifest.sessionId + "/artifacts/step-" + event.sequence + ".png"} alt={"操作步骤 " + event.sequence + " 页面截图"}/><span>放大查看</span></button>}
                 </div>
               </article>)}
               {!traceManifest.events.length && <div className="quiet-empty">本次会话没有产生可归档的操作事件。</div>}
+              {!!traceManifest.events.length && !traceManifest.events.some(event => {
+                const query = traceSearch.trim().toLowerCase();
+                const textMatch = !query || [event.action, event.type, event.url, event.error].some(value => (value || "").toLowerCase().includes(query));
+                const kindMatch = traceEventFilter === "all" || (traceEventFilter === "failed" ? event.outcome === "failed" || !!event.error : event.type === traceEventFilter);
+                return textMatch && kindMatch;
+              }) && <div className="quiet-empty">没有符合当前筛选条件的操作。</div>}
             </div>
             <aside className="trace-diagnostics">
-              <b>关联诊断</b>
-              {traceManifest.diagnostics.slice(-100).reverse().map(item => <div className="trace-diagnostic" key={item.eventId}>
+              <div className="trace-section-heading"><b>关联诊断</b><span>{traceManifest.diagnostics.filter(item => {
+                const query = traceSearch.trim().toLowerCase();
+                const textMatch = !query || [item.type, item.level, item.message, item.failure, item.url, item.method, String(item.status ?? "")].some(value => (value || "").toLowerCase().includes(query));
+                const isError = item.type === "pageerror" || item.type === "requestfailed" || item.level === "error" || (item.status ?? 0) >= 400;
+                const isConsole = item.type === "console" || item.type === "pageerror";
+                const isNetwork = ["request","response","requestfailed"].includes(item.type);
+                const kindMatch = traceDiagnosticFilter === "all" || (traceDiagnosticFilter === "errors" ? isError : traceDiagnosticFilter === "console" ? isConsole : isNetwork);
+                return textMatch && kindMatch;
+              }).length} / {traceManifest.diagnostics.length}</span></div>
+              <div className="trace-filter-group trace-diagnostic-filters">
+                {([["all","全部"],["errors","错误"],["console","Console"],["network","Network"]] as const).map(([value,label]) => <button key={value} className={traceDiagnosticFilter === value ? "active" : ""} onClick={() => setTraceDiagnosticFilter(value)}>{label}</button>)}
+              </div>
+              {traceManifest.diagnostics.filter(item => {
+                const query = traceSearch.trim().toLowerCase();
+                const textMatch = !query || [item.type, item.level, item.message, item.failure, item.url, item.method, String(item.status ?? "")].some(value => (value || "").toLowerCase().includes(query));
+                const isError = item.type === "pageerror" || item.type === "requestfailed" || item.level === "error" || (item.status ?? 0) >= 400;
+                const isConsole = item.type === "console" || item.type === "pageerror";
+                const isNetwork = ["request","response","requestfailed"].includes(item.type);
+                const kindMatch = traceDiagnosticFilter === "all" || (traceDiagnosticFilter === "errors" ? isError : traceDiagnosticFilter === "console" ? isConsole : isNetwork);
+                return textMatch && kindMatch;
+              }).slice(-100).reverse().map(item => <div className="trace-diagnostic" key={item.eventId}>
                 <span className={item.type === "pageerror" || item.level === "error" || item.type === "requestfailed" || (item.status ?? 0) >= 400 ? "diagnostic-kind error" : "diagnostic-kind"}>{item.type.toUpperCase()}</span>
-                <small>{item.message || item.failure || item.url || "—"}</small>
-                <time>{new Date(item.occurredAt).toLocaleTimeString()}</time>
+                <small>{item.method ? item.method + " " : ""}{item.message || item.failure || item.url || "—"}{item.status ? \` · HTTP \${item.status}\` : ""}</small>
+                <time>{new Date(item.occurredAt).toLocaleTimeString()}{item.durationMs === undefined ? "" : \` · \${item.durationMs} ms\`}</time>
               </div>)}
               {!traceManifest.diagnostics.length && <div className="quiet-empty">没有捕获到诊断事件。</div>}
+              {!!traceManifest.diagnostics.length && !traceManifest.diagnostics.some(item => {
+                const query = traceSearch.trim().toLowerCase();
+                const textMatch = !query || [item.type, item.level, item.message, item.failure, item.url, item.method, String(item.status ?? "")].some(value => (value || "").toLowerCase().includes(query));
+                const isError = item.type === "pageerror" || item.type === "requestfailed" || item.level === "error" || (item.status ?? 0) >= 400;
+                const isConsole = item.type === "console" || item.type === "pageerror";
+                const isNetwork = ["request","response","requestfailed"].includes(item.type);
+                const kindMatch = traceDiagnosticFilter === "all" || (traceDiagnosticFilter === "errors" ? isError : traceDiagnosticFilter === "console" ? isConsole : isNetwork);
+                return textMatch && kindMatch;
+              }) && <div className="quiet-empty">没有符合当前筛选条件的诊断。</div>}
             </aside>
           </div>
+          {selectedScreenshot && <div className="trace-image-overlay" role="dialog" aria-modal="true" aria-label="步骤截图预览" onClick={() => setSelectedScreenshot(null)}>
+            <div className="trace-image-dialog" onClick={event => event.stopPropagation()}>
+              <div><b>{selectedScreenshot}</b><button className="text-button" onClick={() => setSelectedScreenshot(null)}>关闭</button></div>
+              <img src={API + "/sessions/" + traceManifest.sessionId + "/artifacts/" + selectedScreenshot} alt={selectedScreenshot} />
+            </div>
+          </div>}
         </section>}
         <section className="panel-card archive-panel">
           <div className="card-head">
