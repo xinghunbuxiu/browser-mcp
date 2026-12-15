@@ -90,6 +90,7 @@ function requiredBrowserScope(method, pathname) {
   if (!session) return null;
   if (session.suffix === "close" && method === "POST") return oauthScope.sessionsClose;
   if (session.suffix === "events" && method === "GET") return oauthScope.sessionsRead;
+  if (session.suffix === "snapshot" && method === "GET") return oauthScope.sessionsRead;
   if (["actions", "back", "forward", ""].includes(session.suffix) && method === "POST") {
     return oauthScope.sessionsControl;
   }
@@ -187,7 +188,7 @@ async function bodyJson(req) {
   return JSON.parse(Buffer.concat(chunks).toString("utf8"));
 }
 function sessionIdFrom(path) {
-  const match = path.match(/^\/api\/lixh-browser\/sessions\/([0-9a-f-]{36})(?:\/(events|actions|close|back|forward))?$/i);
+  const match = path.match(/^\/api\/lixh-browser\/sessions\/([0-9a-f-]{36})(?:\/(events|actions|snapshot|close|back|forward))?$/i);
   return match ? { id: match[1], suffix: match[2] ?? "" } : null;
 }
 async function callWorker(path, method, body) {
@@ -706,6 +707,18 @@ const server = createServer(async (req, res) => {
       }
       if (session.suffix === "events" && req.method === "GET") {
         const result = await callSessionWorker(session.id, `/v1/sessions/${session.id}/events`, "GET");
+        return json(res, result.status, result.data);
+      }
+      if (session.suffix === "snapshot" && req.method === "GET") {
+        const requested = Number(url.searchParams.get("max_chars") ?? 16_000);
+        const maxChars = Number.isFinite(requested) ? Math.min(Math.max(Math.trunc(requested), 1_000), 20_000) : 16_000;
+        const result = await callSessionWorker(session.id, `/v1/sessions/${session.id}/snapshot?max_chars=${maxChars}`, "GET");
+        if (result.status >= 200 && result.status < 300) {
+          await database.pool.query(
+            "UPDATE browser_session_ownership SET last_activity_at = now() WHERE worker_session_id = $1 AND lifecycle_state = 'active'",
+            [session.id]
+          );
+        }
         return json(res, result.status, result.data);
       }
       if (session.suffix === "actions" && req.method === "POST") {
