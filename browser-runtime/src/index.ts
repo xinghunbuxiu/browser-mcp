@@ -243,6 +243,7 @@ async function closeHttpServer(): Promise<void> {
 }
 
 async function shutdown(): Promise<void> {
+  clearInterval(artifactCleanupInterval);
   await closeHttpServer();
   await manager.shutdown();
 }
