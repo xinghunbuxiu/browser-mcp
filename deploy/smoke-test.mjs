@@ -4,7 +4,7 @@ import { createHash } from "node:crypto";
 const baseUrl = process.env.LIXH_SMOKE_BASE_URL ?? "http://127.0.0.1:4173";
 const origin = "https://browser.test";
 
-function httpCall(path, method = "GET", cookie, body) {
+function httpCall(path, method = "GET", cookie, body, extraHeaders = {}) {
   return new Promise((resolve, reject) => {
     const payload = body === undefined ? null : Buffer.from(JSON.stringify(body));
     const request = httpRequest(new URL(path, baseUrl), {
@@ -17,7 +17,8 @@ function httpCall(path, method = "GET", cookie, body) {
           "content-type": "application/json",
           "content-length": payload.length
         } : {}),
-        ...(cookie ? { cookie } : {})
+        ...(cookie ? { cookie } : {}),
+        ...extraHeaders
       }
     }, response => {
       const chunks = [];
@@ -149,6 +150,94 @@ if (tokenResponse.status !== 200 || tokenData.token_type !== "Bearer" ||
   throw new Error(`OAuth authorization-code exchange failed: ${tokenResponse.status} ${tokenResponse.body.toString("utf8").slice(0, 300)}`);
 }
 process.stdout.write("ChatGPT OAuth consent, authorization code and token exchange passed.\n");
+
+function parseMcpPayload(response) {
+  const text = response.body.toString("utf8");
+  const eventData = text.split(/\r?\n/).find(line => line.startsWith("data: "));
+  return JSON.parse(eventData ? eventData.slice(6) : text);
+}
+
+let mcpSessionId;
+let mcpRequestId = 1;
+async function callMcp(method, params, { initialize = false } = {}) {
+  const response = await httpCall("/mcp", "POST", null, {
+    jsonrpc: "2.0",
+    id: mcpRequestId++,
+    method,
+    ...(params === undefined ? {} : { params })
+  }, {
+    authorization: `Bearer ${tokenData.access_token}`,
+    accept: "application/json, text/event-stream",
+    ...(mcpSessionId ? { "mcp-session-id": mcpSessionId } : {}),
+    ...(!initialize ? { "mcp-protocol-version": "2025-03-26" } : {})
+  });
+  if (response.status !== 200) {
+    throw new Error(`MCP ${method} failed: ${response.status} ${response.body.toString("utf8").slice(0, 400)}`);
+  }
+  if (initialize) {
+    mcpSessionId = response.headers["mcp-session-id"];
+    if (typeof mcpSessionId !== "string" || !mcpSessionId) {
+      throw new Error("MCP initialize response did not include a session ID");
+    }
+  }
+  return parseMcpPayload(response);
+}
+
+const initialize = await callMcp("initialize", {
+  protocolVersion: "2025-03-26",
+  capabilities: {},
+  clientInfo: { name: "lixh-compose-smoke", version: "0.1.0" }
+}, { initialize: true });
+if (initialize.result?.serverInfo?.name !== "lixh-browser-mcp-server") {
+  throw new Error("MCP initialize response identified an unexpected server");
+}
+await httpCall("/mcp", "POST", null, {
+  jsonrpc: "2.0",
+  method: "notifications/initialized"
+}, {
+  authorization: `Bearer ${tokenData.access_token}`,
+  accept: "application/json, text/event-stream",
+  "mcp-session-id": mcpSessionId,
+  "mcp-protocol-version": "2025-03-26"
+});
+const listedTools = await callMcp("tools/list", {});
+const toolNames = (listedTools.result?.tools ?? []).map(tool => tool.name);
+if (!toolNames.includes("lixh_browser_create_session") ||
+    !toolNames.includes("lixh_browser_navigate") ||
+    !toolNames.includes("lixh_browser_screenshot")) {
+  throw new Error("MCP tool catalog is missing required browser operations");
+}
+process.stdout.write("MCP initialize and browser tool discovery passed.\n");
+
+async function callBrowserTool(name, args) {
+  const result = await callMcp("tools/call", { name, arguments: args });
+  if (result.result?.isError) {
+    throw new Error(`MCP tool ${name} failed: ${result.result.content?.[0]?.text ?? "unknown error"}`);
+  }
+  const content = result.result?.content?.[0]?.text;
+  if (typeof content !== "string") throw new Error(`MCP tool ${name} returned no text result`);
+  return JSON.parse(content);
+}
+
+const mcpCreated = await callBrowserTool("lixh_browser_create_session", { profile: "android" });
+const mcpBrowserSessionId = mcpCreated.session?.sessionId;
+if (typeof mcpBrowserSessionId !== "string") throw new Error("MCP did not create a Browser Runtime session");
+const mcpNavigation = await callBrowserTool("lixh_browser_navigate", {
+  session_id: mcpBrowserSessionId,
+  url: "https://example.com/"
+});
+if (mcpNavigation.event?.outcome !== "success") throw new Error("MCP browser navigation did not succeed");
+const mcpScreenshot = await callMcp("tools/call", {
+  name: "lixh_browser_screenshot",
+  arguments: { session_id: mcpBrowserSessionId }
+});
+const screenshotContent = mcpScreenshot.result?.content?.[0];
+if (screenshotContent?.type !== "image" || screenshotContent.mimeType !== "image/jpeg" ||
+    typeof screenshotContent.data !== "string" || Buffer.from(screenshotContent.data, "base64").length < 100) {
+  throw new Error("MCP screenshot tool did not return a valid JPEG image");
+}
+await callBrowserTool("lixh_browser_close_session", { session_id: mcpBrowserSessionId });
+process.stdout.write("GPT-facing MCP tool calls passed: create -> navigate -> screenshot -> close.\n");
 
 const created = await jsonRequest("/api/lixh-browser/sessions", "POST", sessionCookie, { profile: "android" });
 const browserSessionId = created.data.session?.sessionId;
