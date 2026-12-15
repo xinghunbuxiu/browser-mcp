@@ -5,6 +5,7 @@ type Profile = "android" | "iphone";
 type ActionType = "click" | "fill" | "type" | "scroll" | "wait" | "select" | "press" | "click_at" | "drag" | "wheel";
 type TabItem = { tabId: string; url: string; title: string; active: boolean };
 type EventItem = { sequence?: number; occurredAt?: string; type?: string; action?: string; outcome?: string; url?: string; durationMs?: number };
+type DiagnosticItem = { eventId: string; occurredAt: string; tabId: string; type: "console" | "pageerror" | "request" | "response" | "requestfailed"; level?: string; message?: string; method?: string; url?: string; status?: number; durationMs?: number; failure?: string };
 const API = "/api/lixh-browser";
 function authorizationReturnTarget(): string | null {
   const value = new URLSearchParams(window.location.search).get("return_to");
@@ -32,7 +33,7 @@ export default function App() {
   const [profile, setProfile] = useState<Profile>("android");
   const [address, setAddress] = useState("https://example.com/");
   const [sessionId, setSessionId] = useState("");
-  const [events, setEvents] = useState<EventItem[]>([]);
+  const [events, setEvents] = useState<EventItem[]>([]);\n  const [diagnostics, setDiagnostics] = useState<DiagnosticItem[]>([]);\n  const [diagnosticFilter, setDiagnosticFilter] = useState<"all" | "console" | "network">("all");
   const [tabs, setTabs] = useState<TabItem[]>([]);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState("控制台界面已就绪，等待连接安全网关。");
@@ -60,7 +61,7 @@ export default function App() {
   }, [sessionId]);
   useEffect(() => { fetch("/api/auth/me", { credentials: "same-origin" }).then(r => r.json()).then(async d => { setAuthenticated(!!d.authenticated); if (d.authenticated) { const r = await request("/sessions"); const first = r.sessions?.find((session: { status?: string }) => session.status === "active"); if (first) { setSessionId(first.sessionId); setProfile(first.profile); } else if (r.sessions?.some((session: { status?: string }) => session.status === "lost")) { setNotice("上次浏览会话已丢失，无法恢复原页面。请创建新会话继续使用。"); } } }).catch(() => setAuthenticated(false)); }, []);
   async function login(e: FormEvent) { e.preventDefault(); await run(async () => { await request("/auth/login", { method: "POST", body: JSON.stringify({ username, password }) }); setPassword(""); if (authorizationReturnTo) { window.location.replace(authorizationReturnTo); return; } setAuthenticated(true); setNotice("登录成功"); }); }
-  async function logout() { await run(async () => { await request("/auth/logout", { method: "POST" }); setAuthenticated(false); setSessionId(""); setEvents([]); setTabs([]); }); }
+  async function logout() { await run(async () => { await request("/auth/logout", { method: "POST" }); setAuthenticated(false); setSessionId(""); setEvents([]); setDiagnostics([]); setTabs([]); }); }
   async function run(task: () => Promise<void>) { setBusy(true); setNotice(""); try { await task(); } catch (e) { setNotice(e instanceof Error ? e.message : "操作失败"); } finally { setBusy(false); } }
   async function createSession() { await run(async () => { const r = await request("/sessions", { method: "POST", body: JSON.stringify({ profile }) }); setSessionId(r.session?.sessionId || ""); setCurrentUrl(""); setEvents([]); setNotice("会话已创建"); }); }
   async function navigate() { if (!sessionId) return setNotice("请先创建会话"); await run(async () => { await request(`/sessions/${sessionId}`, { method: "POST", body: JSON.stringify({ url: address }) }); setCurrentUrl(address); await refreshEvents(); }); }
@@ -75,11 +76,16 @@ export default function App() {
     });
   }
   async function refreshEvents() { if (!sessionId) return; const r = await request(`/sessions/${sessionId}/events`); setEvents(r.events || []); }
+  async function refreshDiagnostics() {
+    if (!sessionId) return;
+    const r = await request(`/sessions/${sessionId}/diagnostics?limit=300`);
+    setDiagnostics(r.diagnostics || []);
+  }
   async function createTab() { if (!sessionId) return; await run(async () => { await request(`/sessions/${sessionId}/tabs`, { method: "POST" }); const r = await request(`/sessions/${sessionId}/tabs`); setTabs(r.tabs || []); setScreenshotTick(Date.now()); }); }
   async function activateTab(tabId: string) { if (!sessionId) return; await run(async () => { const r = await request(`/sessions/${sessionId}/tabs/${tabId}/activate`, { method: "POST" }); setTabs(r.tabs || []); const active = (r.tabs || []).find((tab: TabItem) => tab.active); if (active?.url && active.url !== "about:blank") { setAddress(active.url); setCurrentUrl(active.url); } setScreenshotTick(Date.now()); }); }
   async function closeTab(tabId: string) { if (!sessionId) return; await run(async () => { const r = await request(`/sessions/${sessionId}/tabs/${tabId}/close`, { method: "POST" }); setTabs(r.tabs || []); setScreenshotTick(Date.now()); }); }
   async function executeAction(e: FormEvent) { e.preventDefault(); if (!sessionId) return; await run(async () => { const needsValue = ["fill", "type", "select", "press"].includes(actionType); const coordinate = actionType === "click_at" || actionType === "drag"; const wheel = actionType === "wheel"; await request(`/sessions/${sessionId}/actions`, { method: "POST", body: JSON.stringify({ type: actionType, ...(wheel ? { deltaX: Number(wheelDeltaX), deltaY: Number(wheelDeltaY) } : coordinate ? { x: Number(coordX), y: Number(coordY), ...(actionType === "drag" ? { toX: Number(coordEndX), toY: Number(coordEndY) } : {}) } : { selector }), ...(needsValue ? { value: actionValue } : {}) }) }); await refreshEvents(); setNotice("操作已提交"); }); }
-  async function closeSession() { if (!sessionId) return; await run(async () => { await request(`/sessions/${sessionId}/close`, { method: "POST" }); setSessionId(""); setCurrentUrl(""); setEvents([]); setTabs([]); setNotice("会话已关闭"); }); }
+  async function closeSession() { if (!sessionId) return; await run(async () => { await request(`/sessions/${sessionId}/close`, { method: "POST" }); setSessionId(""); setCurrentUrl(""); setEvents([]); setDiagnostics([]); setTabs([]); setNotice("会话已关闭"); }); }
   if (authenticated === null) return <main className="shell"><div className="auth-loading">正在验证登录状态…</div></main>;
   if (!authenticated) return <main className="shell auth-shell"><form className="login-card" onSubmit={login}><div className="brand-mark">L</div><div className="eyebrow">LIXH BROWSER CLOUD</div><h1>登录控制台</h1><p>使用账户凭据访问云端浏览器。</p><label>用户名<input type="text" value={username} onChange={e => setUsername(e.target.value)} autoComplete="username" required /></label><label>密码<input type="password" value={password} onChange={e => setPassword(e.target.value)} autoComplete="current-password" required /></label><button className="primary" disabled={busy || !password}>登录</button>{notice && <div className="auth-error">{notice}</div>}</form></main>;
   return <main className="shell">
@@ -108,6 +114,22 @@ export default function App() {
           <button className="primary" disabled={!sessionId || busy || (actionType === "wheel" ? (wheelDeltaX === "" || wheelDeltaY === "" || (!Number(wheelDeltaX) && !Number(wheelDeltaY)) || Math.abs(Number(wheelDeltaX)) > 2000 || Math.abs(Number(wheelDeltaY)) > 2000) : (actionType === "click_at" || actionType === "drag") ? (coordX === "" || coordY === "" || (actionType === "drag" && (coordEndX === "" || coordEndY === ""))) : (!selector.trim() || (actionType === "press" && !actionValue)))}>执行</button>
         </form>
         {notice && <div className="notice"><CircleHelp size={16}/>{notice}</div>}
+        <section className="panel-card diagnostics-panel">
+          <div className="card-head"><div><h3>页面诊断</h3><p>Console / Network · 最近 300 条 · URL 查询参数已隐藏</p></div><button className="text-button" disabled={!sessionId || busy} onClick={() => run(refreshDiagnostics)}>刷新诊断</button></div>
+          <div className="diagnostic-filters">
+            <button className={diagnosticFilter === "all" ? "active" : ""} onClick={() => setDiagnosticFilter("all")}>全部</button>
+            <button className={diagnosticFilter === "console" ? "active" : ""} onClick={() => setDiagnosticFilter("console")}>Console</button>
+            <button className={diagnosticFilter === "network" ? "active" : ""} onClick={() => setDiagnosticFilter("network")}>Network</button>
+          </div>
+          <div className="diagnostic-list">
+            {diagnostics.filter(item => diagnosticFilter === "all" || (diagnosticFilter === "console" ? ["console", "pageerror"].includes(item.type) : ["request", "response", "requestfailed"].includes(item.type))).slice(-80).reverse().map(item => <div className="diagnostic-row" key={item.eventId}>
+              <span className={item.type === "pageerror" || item.level === "error" || item.type === "requestfailed" || (item.status ?? 0) >= 400 ? "diagnostic-kind error" : "diagnostic-kind"}>{item.type === "pageerror" ? "PAGE ERROR" : item.type.toUpperCase()}</span>
+              <div className="diagnostic-detail"><b>{item.level || (item.status ? String(item.status) : item.method || "event")}</b><small>{item.message || item.failure || item.url || "—"}</small></div>
+              <span className="diagnostic-meta">{item.durationMs === undefined ? "" : item.durationMs + " ms"}<small>{new Date(item.occurredAt).toLocaleTimeString()}</small></span>
+            </div>)}
+            {!diagnostics.length && <div className="quiet-empty">暂无诊断事件。打开网页并刷新诊断即可查看 Console 与 Network 活动。</div>}
+          </div>
+        </section>
         <div className="bottom-grid"><section className="panel-card"><div className="card-head"><div><h3>操作记录</h3><p>当前会话的导航与动作事件</p></div><button className="text-button" disabled={!sessionId || busy} onClick={() => run(refreshEvents)}>刷新记录</button></div>{events.length ? <div className="event-list">{events.map((ev,i)=><div className="event" key={ev.sequence ?? i}><span className={ev.outcome === "success" ? "event-mark ok" : "event-mark"}>{ev.outcome === "success" ? "✓" : "!"}</span><div><b>{ev.action || ev.type || "event"}</b><small>{ev.url || "—"}</small></div><time>{ev.durationMs ?? 0} ms</time></div>)}</div> : <div className="quiet-empty">暂无事件记录</div>}</section><section className="panel-card"><div className="card-head"><div><h3>会话信息</h3><p>隔离环境与安全状态</p></div></div><div className="info-row"><span>运行配置</span><b>{profile === "android" ? "Android / Chromium" : "iPhone / WebKit"}</b></div><div className="info-row"><span>网络策略</span><b className="muted">HTTPS 限制 · SSRF 检查</b></div><div className="info-row"><span>会话存储</span><b>独立 BrowserContext</b></div><div className="info-row"><span>实时画面</span><b className="muted">截图轮询（非视频流）</b></div></section></div>
       </section>
     </section>
