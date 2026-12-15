@@ -33,7 +33,9 @@ export default function App() {
   const [profile, setProfile] = useState<Profile>("android");
   const [address, setAddress] = useState("https://example.com/");
   const [sessionId, setSessionId] = useState("");
-  const [events, setEvents] = useState<EventItem[]>([]);\n  const [diagnostics, setDiagnostics] = useState<DiagnosticItem[]>([]);\n  const [diagnosticFilter, setDiagnosticFilter] = useState<"all" | "console" | "network">("all");
+  const [events, setEvents] = useState<EventItem[]>([]);
+  const [diagnostics, setDiagnostics] = useState<DiagnosticItem[]>([]);
+  const [diagnosticFilter, setDiagnosticFilter] = useState<"all" | "console" | "network">("all");
   const [tabs, setTabs] = useState<TabItem[]>([]);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState("控制台界面已就绪，等待连接安全网关。");
