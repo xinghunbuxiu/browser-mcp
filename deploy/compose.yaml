@@ -84,7 +84,8 @@ services:
       LIXH_BROWSER_MCP_RESOURCE_URI: ${LIXH_BROWSER_RESOURCE_AUDIENCE:?set LIXH_BROWSER_RESOURCE_AUDIENCE}
       LIXH_BROWSER_MCP_OAUTH_ISSUER: ${LIXH_BROWSER_OAUTH_ISSUER:?set LIXH_BROWSER_OAUTH_ISSUER}
     depends_on:
-      - gateway
+      gateway:
+        condition: service_healthy
     read_only: true
     tmpfs:
       - /tmp:size=64m,noexec,nosuid
@@ -129,8 +130,6 @@ services:
         condition: service_healthy
       database:
         condition: service_healthy
-      egress-proxy:
-        condition: service_started
     read_only: true
     tmpfs:
       - /tmp:size=64m,noexec,nosuid
