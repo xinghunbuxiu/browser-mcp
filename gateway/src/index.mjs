@@ -709,6 +709,16 @@ const server = createServer(async (req, res) => {
         const result = await callSessionWorker(session.id, `/v1/sessions/${session.id}/events`, "GET");
         return json(res, result.status, result.data);
       }
+      if (session.suffix === "diagnostics" && req.method === "GET") {
+        const requested = Number(url.searchParams.get("limit") ?? 100);
+        const limit = Number.isInteger(requested) ? Math.min(Math.max(requested, 1), 300) : 100;
+        const types = url.searchParams.getAll("type")
+          .filter(type => ["console", "pageerror", "request", "response", "requestfailed"].includes(type));
+        const query = new URLSearchParams({ limit: String(limit) });
+        for (const type of types) query.append("type", type);
+        const result = await callSessionWorker(session.id, `/v1/sessions/${session.id}/diagnostics?${query}`, "GET");
+        return json(res, result.status, result.data);
+      }
       if (session.suffix === "snapshot" && req.method === "GET") {
         const requested = Number(url.searchParams.get("max_chars") ?? 16_000);
         const maxChars = Number.isFinite(requested) ? Math.min(Math.max(Math.trunc(requested), 1_000), 20_000) : 16_000;
