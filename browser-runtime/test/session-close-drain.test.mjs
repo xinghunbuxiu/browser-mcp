@@ -71,6 +71,9 @@ test("closing a session drains an in-flight navigation before stopping its trace
     assert.equal(JSON.parse(timeline.data.toString("utf8")).events.length, 1);
     assert.equal(await manager.readArtifact(session.sessionId, "../trace.zip"), undefined);
     assert.equal(await manager.readArtifact(session.sessionId, "step-999999.png"), undefined);
+    assert.equal(await manager.pruneArtifacts(Date.now() + 25 * 60 * 60 * 1000), 1,
+      "archived artifacts must be removed after the configured retention window");
+    assert.equal(await manager.readArtifactManifest(session.sessionId), undefined);
   } finally {
     releaseResponse();
     await manager.shutdown();
