@@ -39,6 +39,9 @@ type ActiveSession = SessionSummary & {
   activeOperations: number;
   operationsDrained?: () => void;
   pendingTabs: number;
+  documentVersions: Map<string, number>;
+  elementReferences: Map<string, { pageId: string; documentVersion: number; attribute: string; value: string; tag: string; role: string; name: string }>;
+  snapshotIds: Map<string, string>;
 };
 
 function positiveIntegerSetting(name: string, fallback: number): number {
@@ -146,6 +149,14 @@ export class SessionManager {
       const pages = new Map<string, Page>();
       const pageIds = new WeakMap<Page, string>();
       const activePageId = { value: "" };
+      const documentVersions = new Map<string, number>();
+      const elementReferences = new Map<string, { pageId: string; documentVersion: number; attribute: string; value: string; tag: string; role: string; name: string }>();
+      const snapshotIds = new Map<string, string>();
+      const sessionReferencesDelete = (tabId: string) => {
+        for (const [id, reference] of elementReferences) if (reference.pageId === tabId) elementReferences.delete(id);
+        snapshotIds.delete(tabId);
+        documentVersions.delete(tabId);
+      };
       const registerPage = (newPage: Page) => {
         if (pageIds.has(newPage)) return;
         if (pages.size >= MAX_TABS_PER_SESSION) {
@@ -155,9 +166,17 @@ export class SessionManager {
         const tabId = randomUUID();
         pages.set(tabId, newPage);
         pageIds.set(newPage, tabId);
+        documentVersions.set(tabId, 0);
         activePageId.value = tabId;
+        newPage.on("framenavigated", frame => {
+          if (frame === newPage.mainFrame()) {
+            documentVersions.set(tabId, (documentVersions.get(tabId) ?? 0) + 1);
+            sessionReferencesDelete(tabId);
+          }
+        });
         const removePage = () => {
           pages.delete(tabId);
+          sessionReferencesDelete(tabId);
           if (activePageId.value === tabId) activePageId.value = [...pages.keys()].at(-1) ?? "";
         };
         newPage.on("close", removePage);
@@ -176,7 +195,7 @@ export class SessionManager {
         sessionId, profile, engine, browserVersion: browser.version(), createdAt: new Date().toISOString()
       };
       this.sessions.set(sessionId, {
-        ...summary, browser, context, pages, pageIds, activePageId, registerPage, artifactDirectory, events: [], sequence: 0, closing: false, activeOperations: 0, pendingTabs: 0
+        ...summary, browser, context, pages, pageIds, activePageId, registerPage, artifactDirectory, events: [], sequence: 0, closing: false, activeOperations: 0, pendingTabs: 0, documentVersions, elementReferences, snapshotIds
       });
       return summary;
     } catch (error) {
