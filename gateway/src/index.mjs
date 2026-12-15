@@ -89,7 +89,7 @@ function requiredBrowserScope(method, pathname) {
   const session = sessionIdFrom(pathname);
   if (!session) return null;
   if (session.suffix === "close" && method === "POST") return oauthScope.sessionsClose;
-  if (session.suffix === "events" && method === "GET") return oauthScope.sessionsRead;
+  if (session.suffix === "events" && method === "GET") return oauthScope.sessionsRead;\n  if (session.suffix === "diagnostics" && method === "GET") return oauthScope.sessionsRead;
   if (session.suffix === "snapshot" && method === "GET") return oauthScope.sessionsRead;
   if (["actions", "back", "forward", ""].includes(session.suffix) && method === "POST") {
     return oauthScope.sessionsControl;
@@ -188,7 +188,7 @@ async function bodyJson(req) {
   return JSON.parse(Buffer.concat(chunks).toString("utf8"));
 }
 function sessionIdFrom(path) {
-  const match = path.match(/^\/api\/lixh-browser\/sessions\/([0-9a-f-]{36})(?:\/(events|actions|snapshot|close|back|forward))?$/i);
+  const match = path.match(/^\/api\/lixh-browser\/sessions\/([0-9a-f-]{36})(?:\/(events|diagnostics|actions|snapshot|close|back|forward))?$/i);
   return match ? { id: match[1], suffix: match[2] ?? "" } : null;
 }
 async function callWorker(path, method, body) {
