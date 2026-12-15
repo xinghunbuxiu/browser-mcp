@@ -30,7 +30,7 @@ test("publishes the browser tool contract through MCP", async () => {
   try {
     const result = await client.listTools();
     const names = result.tools.map(tool => tool.name);
-    assert.equal(names.length, 13);
+    assert.equal(names.length, 14);
     assert.ok(names.includes("lixh_browser_create_session"));
     assert.ok(names.includes("lixh_browser_perform_action"));
     assert.ok(names.includes("lixh_browser_screenshot"));
@@ -165,7 +165,7 @@ test("allows anonymous tool discovery and returns the OAuth challenge from tool 
   await client.connect(clientTransport);
   try {
     const listed = await client.listTools();
-    assert.equal(listed.tools.length, 13);
+    assert.equal(listed.tools.length, 14);
     const result = await client.callTool({ name: "lixh_browser_list_sessions", arguments: {} });
     assert.equal(result.isError, true);
     assert.match(result._meta["mcp/www_authenticate"][0], /scope="browser.sessions.read".*error="invalid_token"/);
