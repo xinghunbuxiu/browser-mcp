@@ -97,7 +97,7 @@ export class SessionManager {
       session.activeOperations -= 1;
       if (session.closing && session.activeOperations === 0) {
         const resolve = session.operationsDrained;
-        session.operationsDrained = undefined;
+        delete session.operationsDrained;
         resolve?.();
       }
     }
