@@ -537,8 +537,9 @@ export class SessionManager {
           const tag = el.tagName.toLowerCase();
           const labelledBy = (el.getAttribute("aria-labelledby") ?? "").split(/\\s+/).filter(Boolean)
             .map(id => document.getElementById(id)?.textContent?.trim() ?? "").filter(Boolean).join(" ");
-          const labels = "labels" in el && el.labels
-            ? Array.from(el.labels).map(label => label.textContent?.trim() ?? "").filter(Boolean).join(" ")
+          const labelSource = el as HTMLInputElement | HTMLTextAreaElement;
+          const labels = labelSource.labels
+            ? Array.from(labelSource.labels).map(label => label.textContent?.trim() ?? "").filter(Boolean).join(" ")
             : "";
           const name = el.getAttribute("aria-label") || labelledBy || labels ||
             el.getAttribute("alt") || el.getAttribute("title") || el.getAttribute("placeholder") ||
