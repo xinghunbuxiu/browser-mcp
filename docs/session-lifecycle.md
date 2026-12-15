@@ -83,9 +83,12 @@ Implemented:
 
 Not implemented yet:
 
-- Idle and absolute TTL enforcement, configurable capacity policy and cleanup scheduling.
+- Gateway enforces configurable idle and absolute TTLs with a periodic cleanup sweep. Expired rows are atomically claimed as `expired` before Runtime cleanup is attempted.
+- Successful browser operations and screenshots refresh `last_activity_at`.
+- Gateway serializes session creation per user with a PostgreSQL advisory transaction lock and enforces a configurable active-session limit.
+- Runtime active-session and per-session tab capacities are configurable through environment variables.
 - Multi-worker routing and per-worker session reconciliation. The current deployment contract remains one configured Runtime endpoint.
 - Durable browser profile storage or BrowserContext recovery. A Runtime restart still loses all live contexts.
 - A Console history view for closed/expired/lost sessions beyond the startup notice.
 
-The lifecycle implementation is therefore a safe loss-detection baseline, not a browser-context persistence or production-readiness claim.
+The lifecycle implementation is a safe loss-detection and resource-expiry baseline, not BrowserContext persistence or a production-readiness claim.
