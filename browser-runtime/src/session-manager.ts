@@ -47,6 +47,7 @@ type ActiveSession = SessionSummary & {
   activePageId: { value: string };
   artifactDirectory: string;
   events: TimelineEvent[];
+  diagnostics: DiagnosticEvent[];
   sequence: number;
   closing: boolean;
   activeOperations: number;
@@ -66,7 +67,9 @@ function positiveIntegerSetting(name: string, fallback: number): number {
 }
 const MAX_ACTIVE_SESSIONS = positiveIntegerSetting("LIXH_BROWSER_WORKER_MAX_SESSIONS", 8);
 const MAX_TABS_PER_SESSION = positiveIntegerSetting("LIXH_BROWSER_MAX_TABS_PER_SESSION", 5);
-const MAX_TIMELINE_EVENTS = 500;\nconst MAX_DIAGNOSTIC_EVENTS = 300;\nconst MAX_DIAGNOSTIC_TEXT = 500;
+const MAX_TIMELINE_EVENTS = 500;
+const MAX_DIAGNOSTIC_EVENTS = 300;
+const MAX_DIAGNOSTIC_TEXT = 500;
 const NAVIGATION_TIMEOUT_MS = 30_000;
 const ACTION_TIMEOUT_MS = 10_000;
 const MAX_SELECTOR_LENGTH = 256;
@@ -81,8 +84,8 @@ export async function createDeviceContext(browser: Browser, profile: DeviceProfi
 
 function safeDiagnosticText(input: string): string {
   return input
-    .replace(/https?:\\/\\/[^\\s"'<>]+/g, value => safeUrlLabel(value))
-    .replace(/((?:token|password|secret|authorization|cookie)\\s*[:=]\\s*)[^\\s,;]+/gi, "$1[redacted]")
+    .replace(/https?:\/\/[^\s"'<>]+/g, value => safeUrlLabel(value))
+    .replace(/((?:token|password|secret|authorization|cookie)\s*[:=]\s*)[^\s,;]+/gi, "$1[redacted]")
     .slice(0, MAX_DIAGNOSTIC_TEXT);
 }
 
@@ -171,7 +174,13 @@ export class SessionManager {
       const activePageId = { value: "" };
       const documentVersions = new Map<string, number>();
       const elementReferences = new Map<string, { pageId: string; documentVersion: number; attribute: string; value: string; tag: string; role: string; name: string }>();
-      const snapshotIds = new Map<string, string>();\n      const diagnostics: DiagnosticEvent[] = [];\n      const requestStartedAt = new WeakMap<Request, number>();\n      const recordDiagnostic = (event: Omit<DiagnosticEvent, "eventId" | "occurredAt">) => {\n        diagnostics.push({ eventId: randomUUID(), occurredAt: new Date().toISOString(), ...event });\n        if (diagnostics.length > MAX_DIAGNOSTIC_EVENTS) diagnostics.shift();\n      };
+      const snapshotIds = new Map<string, string>();
+      const diagnostics: DiagnosticEvent[] = [];
+      const requestStartedAt = new WeakMap<Request, number>();
+      const recordDiagnostic = (event: Omit<DiagnosticEvent, "eventId" | "occurredAt">) => {
+        diagnostics.push({ eventId: randomUUID(), occurredAt: new Date().toISOString(), ...event });
+        if (diagnostics.length > MAX_DIAGNOSTIC_EVENTS) diagnostics.shift();
+      };
       const sessionReferencesDelete = (tabId: string) => {
         for (const [id, reference] of elementReferences) if (reference.pageId === tabId) elementReferences.delete(id);
         snapshotIds.delete(tabId);
