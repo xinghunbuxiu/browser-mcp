@@ -18,7 +18,7 @@ This repository is being migrated in stages from the original platform repositor
 | MCP Server | `src/` | Migrated and independently tested |
 | Gateway / OAuth / identity | `gateway/` | Migrated; integration CI passed |
 | Browser Console | `console/` | Migrated; build/typecheck CI added |
-| Container deployment | `deploy/` | Migrated and aligned to current repository paths; not deployed |
+| Container deployment | `deploy/` | Compose build and end-to-end CI passed; not deployed to a public host |
 | Egress proxy | `egress/` | Migrated; policy review still required |
 
 The old platform repository remains the integration/deployment source until the stack is deployed and verified in the target environment. Old component copies must not be deleted before that cutover.
@@ -103,6 +103,12 @@ docker compose -f compose.yaml up -d --build
 ```
 
 This does not configure the host HTTPS reverse proxy or deploy the stack to a server.
+
+## Current validation
+
+The GitHub Actions workflow validates MCP unit/protocol tests, Browser Runtime Chromium/WebKit tests, Gateway OAuth/database integration tests, Console type-check/build, and a full Docker Compose end-to-end run. The Compose run exercises ChatGPT CIMD retrieval, OAuth code exchange, MCP tool calls, browser HTTPS navigation through the egress proxy and screenshot delivery.
+
+Passing CI verifies the isolated test environment only. It does not replace production DNS/TLS configuration, operational monitoring, security review or deployment validation.
 
 ## Security boundaries
 

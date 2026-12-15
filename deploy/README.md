@@ -25,6 +25,19 @@ The Console container is the only published application port and binds to host l
 
 This keeps browser login cookies, OAuth endpoints and MCP on one public origin. Configure the outer HTTPS proxy to preserve the original `Host` and set `X-Forwarded-Proto: https`. Do not publish Gateway, MCP, Browser Runtime, PostgreSQL, or the egress proxy directly.
 
+## End-to-end validation
+
+The GitHub Actions `deployment-e2e` job builds and starts this Compose stack with isolated CI secrets, then verifies:
+
+1. Console ingress and administrator login through the published host port.
+2. ChatGPT Client ID Metadata Document retrieval through the Gateway egress proxy.
+3. OAuth consent, authorization-code exchange and access/refresh token issuance.
+4. MCP Streamable HTTP initialization and browser-tool discovery.
+5. Authenticated MCP calls to create a browser session, navigate to an HTTPS page through the egress proxy, capture a JPEG screenshot and close the session.
+6. Direct Console-to-Gateway browser session operations.
+
+The test removes all containers, networks and volumes after completion. It does not deploy to a public domain or preserve CI data.
+
 ## Network boundaries
 
 - The `control` network is internal. Browser Runtime and Gateway have no direct Internet route.
