@@ -7,6 +7,7 @@ import { createOAuthAuthorizationStore } from "./oauth-authorization-store.mjs";
 import { createOAuthTokenStore } from "./oauth-token-store.mjs";
 import { oauthScope, oauthScopes } from "./oauth-scopes.mjs";
 import { createCimdClientResolver } from "./oauth-client-metadata.mjs";
+import { readSessionPolicy, sessionExpiryCutoffs } from "./session-policy.mjs";
 
 const host = process.env.LIXH_BROWSER_GATEWAY_HOST ?? "127.0.0.1";
 const port = Number(process.env.LIXH_BROWSER_GATEWAY_PORT ?? 4319);
@@ -22,19 +23,7 @@ const cookieName = "lixh_browser_console";
 const loginAttemptTtlMs = 10 * 60 * 1000;
 const maxTrackedLoginIps = 10_000;
 const maxBodyBytes = 8 * 1024;
-function positiveIntegerSetting(name, fallback, minimum = 1) {
-  const raw = process.env[name];
-  if (raw === undefined || raw === "") return fallback;
-  const value = Number(raw);
-  if (!Number.isSafeInteger(value) || value < minimum) throw new Error(`${name} must be an integer >= ${minimum}`);
-  return value;
-}
-const sessionPolicy = Object.freeze({
-  idleTtlSeconds: positiveIntegerSetting("LIXH_BROWSER_SESSION_IDLE_TTL_SECONDS", 1800),
-  absoluteTtlSeconds: positiveIntegerSetting("LIXH_BROWSER_SESSION_ABSOLUTE_TTL_SECONDS", 28800),
-  maxActiveSessionsPerUser: positiveIntegerSetting("LIXH_BROWSER_MAX_ACTIVE_SESSIONS_PER_USER", 5),
-  cleanupIntervalSeconds: positiveIntegerSetting("LIXH_BROWSER_SESSION_CLEANUP_INTERVAL_SECONDS", 30)
-});
+const sessionPolicy = readSessionPolicy();
 const screenshotLastCapture = new Map();
 const loginAttempts = new Map();
 const authStore = createAuthStore(database.pool);
@@ -249,20 +238,40 @@ async function expireBrowserSessions() {
   if (sessionCleanupRunning) return;
   sessionCleanupRunning = true;
   try {
+    const cutoffs = sessionExpiryCutoffs(new Date(), sessionPolicy);
     const expired = await database.pool.query(
       `UPDATE browser_session_ownership
        SET lifecycle_state = 'expired', expired_at = COALESCE(expired_at, now())
        WHERE lifecycle_state = 'active'
-         AND (last_activity_at <= now() - ($1::int * interval '1 second')
-           OR created_at <= now() - ($2::int * interval '1 second'))
+         AND (last_activity_at <= $1::timestamptz OR created_at <= $2::timestamptz)
        RETURNING worker_session_id`,
-      [sessionPolicy.idleTtlSeconds, sessionPolicy.absoluteTtlSeconds]
+      [cutoffs.idleCutoff, cutoffs.absoluteCutoff]
     );
-    for (const row of expired.rows) {
-      screenshotLastCapture.delete(row.worker_session_id);
+    for (const row of expired.rows) screenshotLastCapture.delete(row.worker_session_id);
+    const pending = await database.pool.query(
+      `WITH candidates AS (
+         SELECT worker_session_id FROM browser_session_ownership
+         WHERE lifecycle_state = 'expired' AND runtime_cleanup_completed_at IS NULL
+           AND (runtime_cleanup_attempted_at IS NULL
+             OR runtime_cleanup_attempted_at <= now() - interval '1 minute')
+         ORDER BY expired_at FOR UPDATE SKIP LOCKED LIMIT 100
+       )
+       UPDATE browser_session_ownership AS ownership
+       SET runtime_cleanup_attempted_at = now()
+       FROM candidates
+       WHERE ownership.worker_session_id = candidates.worker_session_id
+       RETURNING ownership.worker_session_id`
+    );
+    for (const row of pending.rows) {
       try {
         const result = await callWorker(`/v1/sessions/${row.worker_session_id}/close`, "POST");
-        if (result.status >= 500) process.stderr.write(`Expired browser session cleanup returned ${result.status}\\n`);
+        if ((result.status >= 200 && result.status < 300) ||
+            (result.status === 404 && result.data?.error === "session not found")) {
+          await database.pool.query(
+            "UPDATE browser_session_ownership SET runtime_cleanup_completed_at = now() WHERE worker_session_id = $1 AND lifecycle_state = 'expired'",
+            [row.worker_session_id]
+          );
+        } else process.stderr.write(`Expired browser session cleanup returned ${result.status}\\n`);
       } catch (error) {
         process.stderr.write(`Expired browser session cleanup failed: ${error instanceof Error ? error.message : "unknown error"}\\n`);
       }
