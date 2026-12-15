@@ -135,6 +135,19 @@ const server = createServer(async (req, res) => {
     } catch (error) { const message = error instanceof Error ? error.message : "tab operation failed"; send(res, message === "session not found" || message === "tab not found" ? 404 : 409, { error: message }); }
     return;
   }
+  const snapshotMatch = url.pathname.match(/^\/v1\/sessions\/([0-9a-f-]{36})\/snapshot$/i);
+  if (req.method === "GET" && snapshotMatch) {
+    try {
+      const rawLimit = Number(url.searchParams.get("max_chars") ?? 16_000);
+      const snapshot = await manager.accessibilitySnapshot(snapshotMatch[1]!, rawLimit);
+      send(res, 200, { snapshot });
+    } catch (error) {
+      const message = error instanceof Error ? error.message : "snapshot failed";
+      send(res, message === "session not found" ? 404 : 500, { error: message });
+    }
+    return;
+  }
+
   const screenshotMatch = url.pathname.match(/^\/v1\/sessions\/([0-9a-f-]{36})\/screenshot$/i);
   if (req.method === "GET" && screenshotMatch) {
     try {
