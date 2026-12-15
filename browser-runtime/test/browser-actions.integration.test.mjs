@@ -82,11 +82,13 @@ test("real browser navigation, structured actions and JPEG screenshot work end-t
     const boundedAccessibility = await manager.accessibilitySnapshot(session.sessionId, 1000);
     assert.ok(boundedAccessibility.snapshot.length <= 1000);
     assert.equal(boundedAccessibility.truncated, true);
+    const boundedContinueReference = boundedAccessibility.references.find(reference => reference.name === "Continue");
+    assert.ok(boundedContinueReference, "bounded snapshot should retain the visible button reference");
 
     const secondNavigation = await manager.navigate(session.sessionId, fixtureUrl + "second");
     await assert.rejects(
       manager.executeAction(session.sessionId, {
-        type: "click_ref", ref_id: continueReference.id, snapshot_id: accessibility.snapshotId
+        type: "click_ref", ref_id: boundedContinueReference.id, snapshot_id: boundedAccessibility.snapshotId
       }),
       /stale element reference/
     );
