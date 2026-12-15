@@ -1,4 +1,5 @@
 import { request as httpRequest } from "node:http";
+import { createHash } from "node:crypto";
 
 const baseUrl = process.env.LIXH_SMOKE_BASE_URL ?? "http://127.0.0.1:4173";
 const origin = "https://browser.test";
@@ -30,6 +31,35 @@ function httpCall(path, method = "GET", cookie, body) {
     request.setTimeout(45_000, () => request.destroy(new Error(`${method} ${path} timed out`)));
     request.on("error", reject);
     if (payload) request.write(payload);
+    request.end();
+  });
+}
+
+function httpFormCall(path, params, cookie) {
+  return new Promise((resolve, reject) => {
+    const payload = Buffer.from(params.toString());
+    const request = httpRequest(new URL(path, baseUrl), {
+      method: "POST",
+      headers: {
+        host: "browser.test",
+        origin,
+        "x-forwarded-proto": "https",
+        "content-type": "application/x-www-form-urlencoded",
+        "content-length": payload.length,
+        ...(cookie ? { cookie } : {})
+      }
+    }, response => {
+      const chunks = [];
+      response.on("data", chunk => chunks.push(Buffer.from(chunk)));
+      response.on("end", () => resolve({
+        status: response.statusCode ?? 0,
+        headers: response.headers,
+        body: Buffer.concat(chunks)
+      }));
+    });
+    request.setTimeout(45_000, () => request.destroy(new Error(`POST ${path} timed out`)));
+    request.on("error", reject);
+    request.write(payload);
     request.end();
   });
 }
@@ -76,7 +106,7 @@ const oauthQuery = new URLSearchParams({
   client_id: "https://chatgpt.com/oauth/client.json",
   redirect_uri: "https://chatgpt.com/connector_platform_oauth_redirect",
   state: "lixh-compose-smoke-state-2026",
-  code_challenge: "A".repeat(43),
+  code_challenge: createHash("sha256").update("A".repeat(43)).digest("base64url"),
   code_challenge_method: "S256",
   scope: "offline_access browser.sessions.read browser.sessions.create browser.sessions.control browser.sessions.close",
   resource: process.env.LIXH_BROWSER_RESOURCE_AUDIENCE
@@ -89,6 +119,36 @@ if (authorization.status !== 200 ||
   throw new Error(`ChatGPT OAuth metadata resolution failed: ${authorization.status} ${authorizationHtml.slice(0, 300)}`);
 }
 process.stdout.write("ChatGPT OAuth Client Metadata retrieval and consent page passed.\n");
+
+const requestIdMatch = authorizationHtml.match(/name="request_id" value="([^"]+)"/);
+if (!requestIdMatch) throw new Error("OAuth consent request did not contain a request identifier");
+const consent = await httpFormCall("/oauth/authorize/consent", new URLSearchParams({
+  request_id: requestIdMatch[1],
+  decision: "approve"
+}), sessionCookie);
+if (consent.status !== 302 || typeof consent.headers.location !== "string") {
+  throw new Error(`OAuth consent did not return an authorization redirect: ${consent.status}`);
+}
+const callback = new URL(consent.headers.location);
+const authorizationCode = callback.searchParams.get("code");
+if (!authorizationCode || callback.searchParams.get("state") !== "lixh-compose-smoke-state-2026") {
+  throw new Error("OAuth authorization code or state validation failed");
+}
+const tokenResponse = await httpFormCall("/oauth/token", new URLSearchParams({
+  grant_type: "authorization_code",
+  code: authorizationCode,
+  redirect_uri: "https://chatgpt.com/connector_platform_oauth_redirect",
+  client_id: "https://chatgpt.com/oauth/client.json",
+  code_verifier: "A".repeat(43),
+  resource: process.env.LIXH_BROWSER_RESOURCE_AUDIENCE
+}));
+let tokenData = {};
+try { tokenData = JSON.parse(tokenResponse.body.toString("utf8")); } catch {}
+if (tokenResponse.status !== 200 || tokenData.token_type !== "Bearer" ||
+    typeof tokenData.access_token !== "string" || typeof tokenData.refresh_token !== "string") {
+  throw new Error(`OAuth authorization-code exchange failed: ${tokenResponse.status} ${tokenResponse.body.toString("utf8").slice(0, 300)}`);
+}
+process.stdout.write("ChatGPT OAuth consent, authorization code and token exchange passed.\n");
 
 const created = await jsonRequest("/api/lixh-browser/sessions", "POST", sessionCookie, { profile: "android" });
 const browserSessionId = created.data.session?.sessionId;
