@@ -35,7 +35,8 @@ export default function App() {
   const [address, setAddress] = useState("https://example.com/");
   const [sessionId, setSessionId] = useState("");
   const [events, setEvents] = useState<EventItem[]>([]);
-  const [diagnostics, setDiagnostics] = useState<DiagnosticItem[]>([]);\n  const [traceManifest, setTraceManifest] = useState<TraceManifest | null>(null);
+  const [diagnostics, setDiagnostics] = useState<DiagnosticItem[]>([]);
+  const [traceManifest, setTraceManifest] = useState<TraceManifest | null>(null);
   const [diagnosticFilter, setDiagnosticFilter] = useState<"all" | "console" | "network">("all");
   const [tabs, setTabs] = useState<TabItem[]>([]);
   const [busy, setBusy] = useState(false);
