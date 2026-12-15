@@ -26,10 +26,25 @@ const html = `<!doctype html>
     document.querySelector("#continue").addEventListener("click", () => {
       document.querySelector("#result").textContent = "continued";
     });
+    console.info("diagnostic-ready");
+    console.warn("password=should-not-leak");
+    fetch("/api?token=secret").catch(() => undefined);
+    fetch("/abort").catch(() => undefined);
+    setTimeout(() => { throw new Error("fixture page exception"); }, 0);
   </script>
 </body></html>`;
 
-const server = createServer((_req, res) => {
+const server = createServer((req, res) => {
+  const url = new URL(req.url ?? "/", "http://fixture.local");
+  if (url.pathname === "/abort") {
+    req.socket.destroy();
+    return;
+  }
+  if (url.pathname === "/api") {
+    res.writeHead(200, { "content-type": "application/json; charset=utf-8" });
+    res.end(JSON.stringify({ ok: true }));
+    return;
+  }
   res.writeHead(200, { "content-type": "text/html; charset=utf-8" });
   res.end(html);
 });
