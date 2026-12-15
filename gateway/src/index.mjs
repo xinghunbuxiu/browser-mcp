@@ -570,7 +570,7 @@ const server = createServer(async (req, res) => {
     try {
       const result = await callWorkerImage(`/v1/sessions/${id}/screenshot`);
       if (result.status === 404 && result.data?.error === "session not found") {
-        await database.pool.query("UPDATE browser_session_ownership SET closed_at = now() WHERE worker_session_id = $1 AND lifecycle_state = 'active'", [id]);
+        await database.pool.query("UPDATE browser_session_ownership SET lifecycle_state = 'lost', lost_at = COALESCE(lost_at, now()) WHERE worker_session_id = $1 AND lifecycle_state = 'active'", [id]);
         screenshotLastCapture.delete(id);
       }
       if (Buffer.isBuffer(result.data)) {
@@ -619,7 +619,7 @@ const server = createServer(async (req, res) => {
       if (session.suffix === "close" && req.method === "POST") {
         const result = await callSessionWorker(session.id, `/v1/sessions/${session.id}/close`, "POST");
         if (result.status >= 200 && result.status < 300) {
-          await database.pool.query("UPDATE browser_session_ownership SET closed_at = now() WHERE worker_session_id = $1 AND user_id = $2 AND lifecycle_state = 'active'", [session.id, user.id]);
+          await database.pool.query("UPDATE browser_session_ownership SET lifecycle_state = 'closed', closed_at = now() WHERE worker_session_id = $1 AND user_id = $2 AND lifecycle_state = 'active'", [session.id, user.id]);
           screenshotLastCapture.delete(session.id);
         }
         return json(res, result.status, result.data);
