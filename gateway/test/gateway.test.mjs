@@ -534,6 +534,12 @@ test("gateway authenticates users, proxies owned sessions and protects Worker to
     body: JSON.stringify({ action: "click", selector: "#button" })
   });
   assert.equal(lostSessionControl.status, 404, "lost sessions must reject all browser controls");
+  const closeLostSession = await fetch(base + "/api/lixh-browser/sessions/" + lostInventory[0].sessionId + "/close", {
+    method: "POST", headers
+  });
+  assert.equal(closeLostSession.status, 200, "the owner must be able to close a lost session without contacting Runtime");
+  const afterClosingLostSession = await fetch(base + "/api/lixh-browser/sessions", { headers });
+  assert.deepEqual((await afterClosingLostSession.json()).sessions, []);
   const logout = await fetch(base + "/api/auth/logout", { method: "POST", headers });
   assert.equal(logout.status, 200);
   const afterLogout = await fetch(base + "/api/lixh-browser/sessions", { headers: { cookie } });
