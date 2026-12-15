@@ -1,0 +1,498 @@
+import { randomUUID } from "node:crypto";
+import { mkdir, rm } from "node:fs/promises";
+import { resolve } from "node:path";
+import { chromium, devices, webkit, type Browser, type BrowserContext, type Page } from "playwright";
+import { validateExternalUrl } from "./safe-url.js";
+
+export type DeviceProfile = "android" | "iphone";
+export type SessionSummary = {
+  sessionId: string;
+  profile: DeviceProfile;
+  engine: "chromium" | "webkit";
+  browserVersion: string;
+  createdAt: string;
+};
+export type TabSummary = { tabId: string; url: string; title: string; active: boolean };
+export type TimelineEvent = {
+  sequence: number;
+  occurredAt: string;
+  type: "navigation" | "action";
+  action?: "click" | "fill" | "type" | "scroll" | "wait" | "select" | "press" | "click_at" | "drag" | "wheel";
+  url: string;
+  outcome: "success" | "failed";
+  durationMs: number;
+  screenshotAvailable: boolean;
+  error?: string;
+};
+
+type ActiveSession = SessionSummary & {
+  browser: Browser;
+  context: BrowserContext;
+  pages: Map<string, Page>;
+  registerPage: (page: Page) => void;
+  pageIds: WeakMap<Page, string>;
+  activePageId: { value: string };
+  artifactDirectory: string;
+  events: TimelineEvent[];
+  sequence: number;
+};
+
+const MAX_ACTIVE_SESSIONS = 8;
+const MAX_TABS_PER_SESSION = 5;
+const MAX_TIMELINE_EVENTS = 500;
+const NAVIGATION_TIMEOUT_MS = 30_000;
+const ACTION_TIMEOUT_MS = 10_000;
+const MAX_SELECTOR_LENGTH = 256;
+const MAX_INPUT_LENGTH = 2_048;
+const ARTIFACT_ROOT = resolve(process.env.LIXH_BROWSER_ARTIFACT_DIR ?? "./private-artifacts");
+
+export async function createDeviceContext(browser: Browser, profile: DeviceProfile): Promise<BrowserContext> {
+  const descriptor = profile === "android" ? devices["Pixel 7"] : devices["iPhone 13"];
+  if (!descriptor) throw new Error(`Playwright device descriptor missing for ${profile}`);
+  return browser.newContext({ ...descriptor, acceptDownloads: false, serviceWorkers: "block" });
+}
+
+function safeUrlLabel(input: string): string {
+  try {
+    const url = new URL(input);
+    return `${url.origin}${url.pathname}`;
+  } catch {
+    return "[invalid-url]";
+  }
+}
+
+export class SessionManager {
+  private readonly sessions = new Map<string, ActiveSession>();
+  private pendingCreates = 0;
+  private browserPromises = new Map<"chromium" | "webkit", Promise<Browser>>();
+
+  constructor(
+    private readonly urlValidator: typeof validateExternalUrl = validateExternalUrl,
+    private readonly contextFactory: typeof createDeviceContext = createDeviceContext,
+    private readonly artifactRoot: string = ARTIFACT_ROOT
+  ) {}
+
+  async create(profile: DeviceProfile): Promise<SessionSummary> {
+    if (this.sessions.size + this.pendingCreates >= MAX_ACTIVE_SESSIONS) {
+      throw new Error("worker session capacity reached");
+    }
+    this.pendingCreates += 1;
+
+    let context: BrowserContext | undefined;
+    let artifactDirectory: string | undefined;
+    let tracingStarted = false;
+    try {
+      const engine = profile === "android" ? "chromium" : "webkit";
+      const browser = await this.getBrowser(engine);
+      context = await this.contextFactory(browser, profile);
+      const sessionId = randomUUID();
+      artifactDirectory = resolve(this.artifactRoot, sessionId);
+
+      await mkdir(artifactDirectory, { recursive: true, mode: 0o700 });
+      // Renderer crashes can race Playwright's trace screencast-frame acknowledgements.
+      // Keep DOM snapshots and sources; screenshots are captured explicitly by the Worker.
+      await context.tracing.start({ screenshots: false, snapshots: true, sources: true });
+      tracingStarted = true;
+
+      // Revalidate every HTTP(S) request, including redirects and subresources.
+      // Network egress firewalling remains mandatory to defeat DNS rebinding.
+      await context.route("**/*", async route => {
+        const requestUrl = route.request().url();
+        if (/^(data|blob|about):/i.test(requestUrl)) {
+          await route.continue();
+          return;
+        }
+        const checked = await this.urlValidator(requestUrl);
+        if (!checked.ok) {
+          await route.abort("blockedbyclient");
+          return;
+        }
+        await route.continue();
+      });
+      // WebSockets are denied in this prototype to avoid an unfiltered network path.
+      await context.routeWebSocket("**/*", route => route.close());
+
+      const pages = new Map<string, Page>();
+      const pageIds = new WeakMap<Page, string>();
+      const activePageId = { value: "" };
+      const registerPage = (newPage: Page) => {
+        if (pageIds.has(newPage)) return;
+        if (pages.size >= MAX_TABS_PER_SESSION) {
+          void newPage.close().catch(() => undefined);
+          return;
+        }
+        const tabId = randomUUID();
+        pages.set(tabId, newPage);
+        pageIds.set(newPage, tabId);
+        activePageId.value = tabId;
+        const removePage = () => {
+          pages.delete(tabId);
+          if (activePageId.value === tabId) activePageId.value = [...pages.keys()].at(-1) ?? "";
+        };
+        newPage.on("close", removePage);
+        newPage.on("crash", () => {
+          // A crashed page must not remain selectable as the active tab.
+          // Other tabs in the same isolated context remain usable.
+          removePage();
+          void newPage.close().catch(() => undefined);
+        });
+      };
+      context.on("page", registerPage);
+      const page = await context.newPage();
+      registerPage(page);
+
+      const summary: SessionSummary = {
+        sessionId, profile, engine, browserVersion: browser.version(), createdAt: new Date().toISOString()
+      };
+      this.sessions.set(sessionId, {
+        ...summary, browser, context, pages, pageIds, activePageId, registerPage, artifactDirectory, events: [], sequence: 0
+      });
+      return summary;
+    } catch (error) {
+      // A failed create must not leave a live context, trace recorder or partial
+      // artifact directory behind. The reservation is released in finally.
+      if (context) {
+        if (tracingStarted) await context.tracing.stop().catch(() => undefined);
+        await context.close().catch(() => undefined);
+      }
+      if (artifactDirectory) await rm(artifactDirectory, { recursive: true, force: true }).catch(() => undefined);
+      throw error;
+    } finally {
+      this.pendingCreates -= 1;
+    }
+  }
+
+  listSessions(): SessionSummary[] {
+    return [...this.sessions.values()].map(({ sessionId, profile, engine, browserVersion, createdAt }) => ({
+      sessionId, profile, engine, browserVersion, createdAt
+    }));
+  }
+
+  async navigate(sessionId: string, input: string): Promise<TimelineEvent> {
+    const session = this.sessions.get(sessionId);
+    if (!session) throw new Error("session not found");
+    const checked = await this.urlValidator(input);
+    if (!checked.ok) throw new Error(checked.reason);
+
+    const page = session.pages.get(session.activePageId.value);
+    if (!page) throw new Error("active tab not found");
+    const started = Date.now();
+    let outcome: TimelineEvent["outcome"] = "success";
+    let errorMessage: string | undefined;
+    let screenshotAvailable = false;
+    try {
+      await page.goto(checked.url.toString(), {
+        waitUntil: "domcontentloaded",
+        timeout: NAVIGATION_TIMEOUT_MS
+      });
+      const screenshotPath = resolve(session.artifactDirectory, `step-${session.sequence + 1}.png`);
+      await page.screenshot({ path: screenshotPath, fullPage: false, animations: "disabled" });
+      screenshotAvailable = true;
+    } catch (error) {
+      outcome = "failed";
+      errorMessage = error instanceof Error ? error.message.slice(0, 300) : "navigation failed";
+    }
+
+    const event: TimelineEvent = {
+      sequence: ++session.sequence,
+      occurredAt: new Date().toISOString(),
+      type: "navigation",
+      url: safeUrlLabel(checked.url.toString()),
+      outcome,
+      durationMs: Date.now() - started,
+      screenshotAvailable,
+      ...(errorMessage ? { error: errorMessage } : {})
+    };
+    session.events.push(event);
+    if (session.events.length > MAX_TIMELINE_EVENTS) session.events.shift();
+    return event;
+  }
+
+  async traverseHistory(sessionId: string, direction: "back" | "forward"): Promise<TimelineEvent> {
+    const session = this.sessions.get(sessionId);
+    if (!session) throw new Error("session not found");
+    const page = session.pages.get(session.activePageId.value);
+    if (!page) throw new Error("active tab not found");
+    const started = Date.now();
+    let outcome: TimelineEvent["outcome"] = "success";
+    let errorMessage: string | undefined;
+    let screenshotAvailable = false;
+    try {
+      const response = direction === "back"
+        ? await page.goBack({ waitUntil: "domcontentloaded", timeout: NAVIGATION_TIMEOUT_MS })
+        : await page.goForward({ waitUntil: "domcontentloaded", timeout: NAVIGATION_TIMEOUT_MS });
+      if (!response) throw new Error("history entry unavailable");
+      const screenshotPath = resolve(session.artifactDirectory, `step-${session.sequence + 1}.png`);
+      await page.screenshot({ path: screenshotPath, fullPage: false, animations: "disabled" });
+      screenshotAvailable = true;
+    } catch {
+      outcome = "failed";
+      errorMessage = "browser history navigation failed or no history entry";
+    }
+    const event: TimelineEvent = {
+      sequence: ++session.sequence,
+      occurredAt: new Date().toISOString(),
+      type: "navigation",
+      url: safeUrlLabel(page.url()),
+      outcome,
+      durationMs: Date.now() - started,
+      screenshotAvailable,
+      ...(errorMessage ? { error: errorMessage } : {})
+    };
+    session.events.push(event);
+    if (session.events.length > MAX_TIMELINE_EVENTS) session.events.shift();
+    return event;
+  }
+
+  async executeAction(sessionId: string, input: unknown): Promise<TimelineEvent> {
+    const session = this.sessions.get(sessionId);
+    if (!session) throw new Error("session not found");
+    const page = session.pages.get(session.activePageId.value);
+    if (!page) throw new Error("active tab not found");
+    if (!input || typeof input !== "object" || Array.isArray(input)) throw new Error("invalid action");
+    const action = input as Record<string, unknown>;
+    const allowed = new Set(["click", "fill", "type", "scroll", "wait", "select", "press", "click_at", "drag", "wheel"]);
+    type BrowserActionType = "click" | "fill" | "type" | "scroll" | "wait" | "select" | "press" | "click_at" | "drag" | "wheel";
+    if (typeof action.type !== "string" || !allowed.has(action.type)) throw new Error("unsupported action");
+    const actionType = action.type as BrowserActionType;
+    const coordinateAction = actionType === "click_at" || actionType === "drag";
+    const wheelAction = actionType === "wheel";
+    const allowedFields = actionType === "click_at" ? ["type", "x", "y"] : actionType === "drag" ? ["type", "x", "y", "toX", "toY"] : wheelAction ? ["type", "deltaX", "deltaY"] : ["type", "selector", "value", "timeoutMs"];
+    if (Object.keys(action).some(key => !allowedFields.includes(key))) throw new Error("unexpected action field");
+    if (coordinateAction) {
+      const { width, height } = page.viewportSize() ?? { width: 0, height: 0 };
+      const coords = actionType === "drag" ? [action.x, action.y, action.toX, action.toY] : [action.x, action.y];
+      if (!coords.every(value => Number.isInteger(value) && (value as number) >= 0) ||
+          (action.x as number) >= width || (action.y as number) >= height ||
+          (actionType === "drag" && ((action.toX as number) >= width || (action.toY as number) >= height))) {
+        throw new Error("click coordinates are outside the viewport");
+      }
+    } else if (wheelAction) {
+      const deltas = [action.deltaX, action.deltaY];
+      if (!deltas.every(value => Number.isInteger(value) && Math.abs(value as number) <= 2000) ||
+          (action.deltaX === 0 && action.deltaY === 0)) {
+        throw new Error("wheel deltas must be non-zero integers between -2000 and 2000");
+      }
+    } else if (typeof action.selector !== "string" || action.selector.length < 1 ||
+        action.selector.length > MAX_SELECTOR_LENGTH || action.selector.startsWith("//") ||
+        /^(xpath|text|role|label|placeholder|has-text)=/i.test(action.selector)) {
+      throw new Error("invalid CSS selector");
+    }
+    const timeout = typeof action.timeoutMs === "number" && Number.isInteger(action.timeoutMs)
+      ? Math.min(Math.max(action.timeoutMs, 250), ACTION_TIMEOUT_MS) : ACTION_TIMEOUT_MS;
+    const valueRequired = actionType === "fill" || actionType === "type" || actionType === "select" || actionType === "press";
+    if (valueRequired && (typeof action.value !== "string" || action.value.length > MAX_INPUT_LENGTH)) {
+      throw new Error("action value must be a string of at most 2048 characters");
+    }
+    if (actionType === "press" && !["Enter", "Escape", "Tab", "Shift+Tab", "Control+A", "Control+C", "Control+V", "Control+X", "Backspace", "Delete", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Home", "End", "PageUp", "PageDown", "Space"].includes(action.value as string)) {
+      throw new Error("unsupported keyboard key");
+    }
+    if (!valueRequired && !coordinateAction && action.value !== undefined) throw new Error("value is not allowed for this action");
+    const started = Date.now();
+    let outcome: TimelineEvent["outcome"] = "success";
+    let errorMessage: string | undefined;
+    let actionStage = "dispatch";
+    let targetLocator: ReturnType<Page["locator"]> | undefined;
+    try {
+      if (wheelAction) {
+        await page.mouse.wheel(action.deltaX as number, action.deltaY as number);
+      } else if (actionType === "click_at") {
+        await page.mouse.click(action.x as number, action.y as number);
+      } else if (actionType === "drag") {
+        await page.mouse.move(action.x as number, action.y as number);
+        await page.mouse.down();
+        try { await page.mouse.move(action.toX as number, action.toY as number, { steps: 8 }); }
+        finally { await page.mouse.up(); }
+      } else {
+        actionStage = "locate";
+        const locator = page.locator(`css=${action.selector as string}`);
+        targetLocator = locator;
+        if (await locator.count() !== 1) throw new Error("selector must match exactly one element");
+        actionStage = "visible";
+        await locator.waitFor({ state: "visible", timeout });
+        switch (actionType) {
+          case "click":
+            actionStage = "focus";
+            await page.bringToFront();
+            // Dispatch a trusted mouse click at the element's center. This
+            // avoids locator.click's actionability retry loop on background
+            // popup pages while preserving a real browser input event.
+            actionStage = "click-dispatch";
+            await locator.scrollIntoViewIfNeeded({ timeout });
+            const clickBox = await locator.boundingBox();
+            if (!clickBox || clickBox.width <= 0 || clickBox.height <= 0) {
+              throw new Error("click target has no visible bounding box");
+            }
+            await page.mouse.click(
+              clickBox.x + clickBox.width / 2,
+              clickBox.y + clickBox.height / 2
+            );
+            break;
+          case "fill": await locator.fill(action.value as string, { timeout }); break;
+          case "type": await locator.pressSequentially(action.value as string, { timeout }); break;
+          case "scroll": await locator.scrollIntoViewIfNeeded({ timeout }); break;
+          case "wait": break;
+          case "select": await locator.selectOption(action.value as string, { timeout }); break;
+          case "press": await locator.press(action.value as string, { timeout }); break;
+        }
+      }
+    } catch (error) {
+      outcome = "failed";
+      // Expose only the error class; Playwright messages may contain page data.
+      const errorClass = error instanceof Error ? error.name : "UnknownError";
+      let safeDiagnostic = "";
+      if ((actionStage === "click-readiness" || actionStage === "click-dispatch") && targetLocator) {
+        try {
+          const visible = await targetLocator.isVisible();
+          const enabled = await targetLocator.isEnabled();
+          const box = await targetLocator.boundingBox();
+          const detail = box ? await targetLocator.evaluate(async element => {
+            const first = element.getBoundingClientRect();
+            await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+            const next = element.getBoundingClientRect();
+            const stable =
+              Math.abs(first.x - next.x) < 0.5 &&
+              Math.abs(first.y - next.y) < 0.5 &&
+              Math.abs(first.width - next.width) < 0.5 &&
+              Math.abs(first.height - next.height) < 0.5;
+            const hit = document.elementFromPoint(next.x + next.width / 2, next.y + next.height / 2);
+            const style = getComputedStyle(element);
+            return {
+              stable,
+              receivesPointer: Boolean(hit && (hit === element || element.contains(hit))),
+              visibility: document.visibilityState,
+              focused: document.hasFocus(),
+              opacityVisible: Number(style.opacity) > 0,
+              pointerEvents: style.pointerEvents !== "none"
+            };
+          }) : { stable: false, receivesPointer: false, visibility: "unknown", focused: false, opacityVisible: false, pointerEvents: false };
+          safeDiagnostic = `; visible=${visible}; enabled=${enabled}; box=${Boolean(box)}; stable=${detail.stable}; receivesPointer=${detail.receivesPointer}; visibility=${detail.visibility}; focused=${detail.focused}; opacityVisible=${detail.opacityVisible}; pointerEvents=${detail.pointerEvents}`;
+        } catch {
+          safeDiagnostic = "; diagnostics=unavailable";
+        }
+      }
+      errorMessage = "action failed during " + actionStage + " (" + errorClass + safeDiagnostic + ")";
+    }
+    const event: TimelineEvent = {
+      sequence: ++session.sequence,
+      occurredAt: new Date().toISOString(),
+      type: "action",
+      action: actionType,
+      url: safeUrlLabel(page.url()),
+      outcome,
+      durationMs: Date.now() - started,
+      screenshotAvailable: false,
+      ...(errorMessage ? { error: errorMessage } : {})
+    };
+    session.events.push(event);
+    if (session.events.length > MAX_TIMELINE_EVENTS) session.events.shift();
+    return event;
+  }
+
+
+  async listTabs(sessionId: string): Promise<TabSummary[]> {
+    const session = this.sessions.get(sessionId);
+    if (!session) throw new Error("session not found");
+    const tabs: TabSummary[] = [];
+    for (const [tabId, page] of session.pages) {
+      let title = "";
+      try { title = await page.title(); } catch { /* page may be closing */ }
+      tabs.push({ tabId, url: safeUrlLabel(page.url()), title: title.slice(0, 160), active: tabId === session.activePageId.value });
+    }
+    return tabs;
+  }
+
+  async createTab(sessionId: string): Promise<TabSummary> {
+    const session = this.sessions.get(sessionId);
+    if (!session) throw new Error("session not found");
+    if (session.pages.size >= MAX_TABS_PER_SESSION) throw new Error("tab capacity reached");
+    const page = await session.context.newPage();
+    // Do not depend on Playwright emitting the context "page" event before
+    // newPage() resolves; registration is idempotent through pageIds.
+    session.registerPage(page);
+    const tabId = session.pageIds.get(page);
+    if (!tabId) throw new Error("tab registration failed");
+    session.activePageId.value = tabId;
+    return { tabId, url: "about:blank", title: "", active: true };
+  }
+
+  async activateTab(sessionId: string, tabId: string): Promise<TabSummary[]> {
+    const session = this.sessions.get(sessionId);
+    if (!session) throw new Error("session not found");
+    const page = session.pages.get(tabId);
+    if (!page) throw new Error("tab not found");
+    await page.bringToFront();
+    session.activePageId.value = tabId;
+    return this.listTabs(sessionId);
+  }
+
+  async closeTab(sessionId: string, tabId: string): Promise<TabSummary[]> {
+    const session = this.sessions.get(sessionId);
+    if (!session) throw new Error("session not found");
+    const page = session.pages.get(tabId);
+    if (!page) throw new Error("tab not found");
+    if (session.pages.size === 1) throw new Error("cannot close the last tab");
+    await page.close();
+    return this.listTabs(sessionId);
+  }
+
+  async screenshot(sessionId: string): Promise<Buffer> {
+    const session = this.sessions.get(sessionId);
+    if (!session) throw new Error("session not found");
+    const page = session.pages.get(session.activePageId.value);
+    if (!page) throw new Error("active tab not found");
+    return page.screenshot({ type: "jpeg", quality: 65, fullPage: false, animations: "disabled" });
+  }
+
+  listEvents(sessionId: string): TimelineEvent[] | undefined {
+    return this.sessions.get(sessionId)?.events.map(event => ({ ...event }));
+  }
+
+  async close(sessionId: string): Promise<{ closed: boolean; traceStored?: boolean }> {
+    const session = this.sessions.get(sessionId);
+    if (!session) return { closed: false };
+    this.sessions.delete(sessionId);
+    const tracePath = resolve(session.artifactDirectory, "trace.zip");
+    let traceStored = false;
+    try {
+      await session.context.tracing.stop({ path: tracePath });
+      traceStored = true;
+    } finally {
+      await session.context.close().catch(() => undefined);
+    }
+    return { closed: true, traceStored };
+  }
+
+  get(sessionId: string): SessionSummary | undefined {
+    const session = this.sessions.get(sessionId);
+    if (!session) return undefined;
+    const { sessionId: id, profile, engine, browserVersion, createdAt } = session;
+    return { sessionId: id, profile, engine, browserVersion, createdAt };
+  }
+
+  async shutdown(): Promise<void> {
+    const ids = [...this.sessions.keys()];
+    await Promise.all(ids.map(id => this.close(id).catch(() => ({ closed: false }))));
+    const resolved = await Promise.allSettled([...this.browserPromises.values()]);
+    await Promise.all(resolved.flatMap(result =>
+      result.status === "fulfilled" ? [result.value.close().catch(() => undefined)] : []
+    ));
+    this.browserPromises.clear();
+  }
+
+  private getBrowser(engine: "chromium" | "webkit"): Promise<Browser> {
+    const existing = this.browserPromises.get(engine);
+    if (existing) return existing;
+    const proxyServer = process.env.LIXH_BROWSER_EGRESS_PROXY;
+    if (process.env.NODE_ENV === "production" && !proxyServer) {
+      throw new Error("LIXH_BROWSER_EGRESS_PROXY is required in production");
+    }
+    const pending = (engine === "chromium" ? chromium : webkit).launch({
+      headless: true,
+      ...(proxyServer ? { proxy: { server: proxyServer } } : {})
+    });
+    this.browserPromises.set(engine, pending);
+    pending.catch(() => this.browserPromises.delete(engine));
+    return pending;
+  }
+}
