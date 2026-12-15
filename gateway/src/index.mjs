@@ -1,4 +1,5 @@
 import { createServer } from "node:http";
+import { ProxyAgent } from "undici";
 import { createDatabase } from "./database.mjs";
 import { createAuthStore, authSessionLifetimeSeconds } from "./auth-store.mjs";
 import { createOAuthClientStore } from "./oauth-client-store.mjs";
@@ -28,7 +29,18 @@ const oauthClientStore = createOAuthClientStore(database.pool);
 const oauthAuthorizationStore = createOAuthAuthorizationStore(database.pool);
 const oauthTokenStore = createOAuthTokenStore(database.pool);
 const cimdAllowedHosts = (process.env.LIXH_BROWSER_OAUTH_CIMD_ALLOWED_HOSTS ?? "").split(",").map(value => value.trim()).filter(Boolean);
-const cimdClientResolver = createCimdClientResolver({ allowedHosts: cimdAllowedHosts });
+const cimdEgressProxyUrl = process.env.LIXH_BROWSER_GATEWAY_EGRESS_PROXY ?? "";
+if (process.env.NODE_ENV === "production" && cimdAllowedHosts.length > 0 && !cimdEgressProxyUrl) {
+  throw new Error("LIXH_BROWSER_GATEWAY_EGRESS_PROXY is required when CIMD is enabled in production");
+}
+const cimdProxyAgent = cimdEgressProxyUrl ? new ProxyAgent(cimdEgressProxyUrl) : null;
+const cimdClientResolver = createCimdClientResolver({
+  allowedHosts: cimdAllowedHosts,
+  fetchImpl: (url, options) => fetch(url, {
+    ...options,
+    ...(cimdProxyAgent ? { dispatcher: cimdProxyAgent } : {})
+  })
+});
 
 function json(res, status, body, headers = {}) {
   res.writeHead(status, { "content-type": "application/json; charset=utf-8", "cache-control": "no-store", "x-content-type-options": "nosniff", "referrer-policy": "no-referrer", ...headers });
@@ -611,6 +623,7 @@ async function shutdown() {
     server.close(error => error ? reject(error) : resolve());
     server.closeIdleConnections();
   });
+  await cimdProxyAgent?.close();
   await database.close();
 }
 

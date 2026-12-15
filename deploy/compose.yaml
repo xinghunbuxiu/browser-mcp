@@ -116,7 +116,10 @@ services:
       LIXH_BROWSER_RESOURCE_AUDIENCE: ${LIXH_BROWSER_RESOURCE_AUDIENCE:?set LIXH_BROWSER_RESOURCE_AUDIENCE}
       LIXH_BROWSER_OAUTH_ISSUER: ${LIXH_BROWSER_OAUTH_ISSUER:?set LIXH_BROWSER_OAUTH_ISSUER}
       LIXH_BROWSER_OAUTH_CIMD_ALLOWED_HOSTS: ${LIXH_BROWSER_OAUTH_CIMD_ALLOWED_HOSTS:-}
+      LIXH_BROWSER_GATEWAY_EGRESS_PROXY: http://egress-proxy:3128
     depends_on:
+      egress-proxy:
+        condition: service_started
       browser-runtime:
         condition: service_started
       database:

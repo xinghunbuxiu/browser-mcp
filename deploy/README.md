@@ -28,7 +28,8 @@ This keeps browser login cookies, OAuth endpoints and MCP on one public origin. 
 ## Network boundaries
 
 - The `control` network is internal. Browser Runtime has no direct Internet route.
-- Only the egress proxy joins both `control` and `internet`; Browser Runtime uses it for outbound HTTPS.
+- Only the egress proxy joins both `control` and `internet`; Browser Runtime and Gateway can reach external HTTPS only through this proxy.
+- Gateway uses the proxy only for allowlisted OAuth Client ID Metadata Document retrieval; its other application requests remain on the private control network.
 - Squid permits CONNECT to TCP/443 and denies special-use/private destination ranges.
 - Gateway is the only service allowed to call Browser Runtime.
 - PostgreSQL data and browser artifacts use named volumes.
