@@ -104,6 +104,11 @@ jobs:
           EOF
       - name: Build and start the complete Compose stack
         run: docker compose --env-file deploy/.env -f deploy/compose.yaml up -d --build
+      - name: Diagnose Console and reverse-proxy reachability
+        run: |
+          docker compose --env-file deploy/.env -f deploy/compose.yaml ps
+          docker compose --env-file deploy/.env -f deploy/compose.yaml exec -T console wget -qO- http://127.0.0.1:8080/health || true
+          curl -sv --max-time 5 -H 'Host: browser.test' http://127.0.0.1:4173/health || true
       - name: Exercise login, browser navigation, egress and screenshot through Console
         run: node deploy/smoke-test.mjs
       - name: Show service logs on failure

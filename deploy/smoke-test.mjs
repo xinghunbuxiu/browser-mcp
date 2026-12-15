@@ -11,11 +11,16 @@ async function waitForStack() {
   let lastError;
   for (let attempt = 0; attempt < 90; attempt += 1) {
     try {
-      const response = await fetch(`${baseUrl}/health`, { headers: { host: "browser.test" } });
+      const response = await fetch(`${baseUrl}/health`, {
+        headers: { host: "browser.test" },
+        signal: AbortSignal.timeout(2_000)
+      });
       if (response.ok) return;
       lastError = new Error(`health returned ${response.status}`);
     } catch (error) {
-      lastError = error;
+      lastError = error instanceof Error && error.cause instanceof Error
+        ? new Error(`${error.message}: ${error.cause.message}`)
+        : error;
     }
     await new Promise(resolve => setTimeout(resolve, 1_000));
   }
@@ -24,6 +29,7 @@ async function waitForStack() {
 
 async function jsonRequest(path, method, cookie, body) {
   const response = await fetch(baseUrl + path, {
+    signal: AbortSignal.timeout(45_000),
     method,
     headers: {
       ...commonHeaders,
@@ -77,7 +83,7 @@ try {
 
   const screenshot = await fetch(
     `${baseUrl}/api/lixh-browser/sessions/${browserSessionId}/screenshot`,
-    { headers: { host: "browser.test", cookie: sessionCookie } }
+    { headers: { host: "browser.test", cookie: sessionCookie }, signal: AbortSignal.timeout(15_000) }
   );
   if (!screenshot.ok || !screenshot.headers.get("content-type")?.startsWith("image/jpeg")) {
     throw new Error(`Browser screenshot request failed: ${screenshot.status}`);
