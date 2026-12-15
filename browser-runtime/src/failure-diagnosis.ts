@@ -74,15 +74,14 @@ export function buildStructuredDiagnosisSummaries(events: TimelineEvent[]): Stru
       const diagnosis = event.diagnosis;
       const failureCategory = diagnosis?.category ?? "unknown";
       const confidence = diagnosis?.confidence ?? "low";
-      const evidence = (diagnosis?.evidence ?? []).flatMap(item => {
+      const evidence: StructuredDiagnosisSummary["evidence"] = [];
+      for (const item of diagnosis?.evidence ?? []) {
         if (item.source === "operation" && item.id === String(event.sequence)) {
-          return [{ refType: "operation" as const, refId: item.id, detail: item.detail }];
+          evidence.push({ refType: "operation", refId: item.id, detail: item.detail });
+        } else if (item.source === "diagnostic" && (event.diagnosticEventIds ?? []).includes(item.id)) {
+          evidence.push({ refType: "diagnostic", refId: item.id, detail: item.detail });
         }
-        if (item.source === "diagnostic" && (event.diagnosticEventIds ?? []).includes(item.id)) {
-          return [{ refType: "diagnostic" as const, refId: item.id, detail: item.detail }];
-        }
-        return [];
-      });
+      }
       const safeCategory = evidence.length === 0 ? "unknown" : failureCategory;
       return {
         schemaVersion: 1 as const,
