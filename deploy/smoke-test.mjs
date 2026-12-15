@@ -231,7 +231,14 @@ const mcpSnapshot = await callBrowserTool("lixh_browser_snapshot", { session_id:
 const pageSnapshot = mcpSnapshot.snapshot;
 if (!pageSnapshot || !String(pageSnapshot.snapshot).includes("Example Domain") ||
     typeof pageSnapshot.snapshotId !== "string" || !Array.isArray(pageSnapshot.references)) {
-  throw new Error("MCP accessibility snapshot did not return page structure and element references");
+  throw new Error("MCP accessibility snapshot did not return page structure and element references: " + JSON.stringify({
+    resultKeys: Object.keys(mcpSnapshot ?? {}),
+    snapshotType: typeof pageSnapshot?.snapshot,
+    snapshotContainsTitle: String(pageSnapshot?.snapshot ?? "").includes("Example Domain"),
+    snapshotIdType: typeof pageSnapshot?.snapshotId,
+    referencesType: Array.isArray(pageSnapshot?.references) ? "array" : typeof pageSnapshot?.references,
+    referenceCount: Array.isArray(pageSnapshot?.references) ? pageSnapshot.references.length : 0
+  }));
 }
 const informationLink = pageSnapshot.references.find(reference => reference.role === "link" && /more information/i.test(reference.name));
 if (!informationLink) throw new Error("MCP accessibility snapshot did not expose the Example Domain link reference");
