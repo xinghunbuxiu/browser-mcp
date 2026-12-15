@@ -35,6 +35,10 @@ type ActiveSession = SessionSummary & {
   artifactDirectory: string;
   events: TimelineEvent[];
   sequence: number;
+  closing: boolean;
+  activeOperations: number;
+  operationsDrained?: () => void;
+  pendingTabs: number;
 };
 
 function positiveIntegerSetting(name: string, fallback: number): number {
@@ -78,6 +82,25 @@ export class SessionManager {
     private readonly contextFactory: typeof createDeviceContext = createDeviceContext,
     private readonly artifactRoot: string = ARTIFACT_ROOT
   ) {}
+
+  private async withSessionOperation<T>(
+    sessionId: string,
+    operation: (session: ActiveSession) => Promise<T>
+  ): Promise<T> {
+    const session = this.sessions.get(sessionId);
+    if (!session || session.closing) throw new Error("session not found");
+    session.activeOperations += 1;
+    try {
+      return await operation(session);
+    } finally {
+      session.activeOperations -= 1;
+      if (session.closing && session.activeOperations === 0) {
+        const resolve = session.operationsDrained;
+        session.operationsDrained = undefined;
+        resolve?.();
+      }
+    }
+  }
 
   async create(profile: DeviceProfile): Promise<SessionSummary> {
     if (this.sessions.size + this.pendingCreates >= MAX_ACTIVE_SESSIONS) {
@@ -152,7 +175,7 @@ export class SessionManager {
         sessionId, profile, engine, browserVersion: browser.version(), createdAt: new Date().toISOString()
       };
       this.sessions.set(sessionId, {
-        ...summary, browser, context, pages, pageIds, activePageId, registerPage, artifactDirectory, events: [], sequence: 0
+        ...summary, browser, context, pages, pageIds, activePageId, registerPage, artifactDirectory, events: [], sequence: 0, closing: false, activeOperations: 0, pendingTabs: 0
       });
       return summary;
     } catch (error) {
@@ -176,8 +199,7 @@ export class SessionManager {
   }
 
   async navigate(sessionId: string, input: string): Promise<TimelineEvent> {
-    const session = this.sessions.get(sessionId);
-    if (!session) throw new Error("session not found");
+    return this.withSessionOperation(sessionId, async session => {
     const checked = await this.urlValidator(input);
     if (!checked.ok) throw new Error(checked.reason);
 
@@ -213,11 +235,11 @@ export class SessionManager {
     session.events.push(event);
     if (session.events.length > MAX_TIMELINE_EVENTS) session.events.shift();
     return event;
+    });
   }
 
   async traverseHistory(sessionId: string, direction: "back" | "forward"): Promise<TimelineEvent> {
-    const session = this.sessions.get(sessionId);
-    if (!session) throw new Error("session not found");
+    return this.withSessionOperation(sessionId, async session => {
     const page = session.pages.get(session.activePageId.value);
     if (!page) throw new Error("active tab not found");
     const started = Date.now();
@@ -249,11 +271,11 @@ export class SessionManager {
     session.events.push(event);
     if (session.events.length > MAX_TIMELINE_EVENTS) session.events.shift();
     return event;
+    });
   }
 
   async executeAction(sessionId: string, input: unknown): Promise<TimelineEvent> {
-    const session = this.sessions.get(sessionId);
-    if (!session) throw new Error("session not found");
+    return this.withSessionOperation(sessionId, async session => {
     const page = session.pages.get(session.activePageId.value);
     if (!page) throw new Error("active tab not found");
     if (!input || typeof input !== "object" || Array.isArray(input)) throw new Error("invalid action");
@@ -394,12 +416,12 @@ export class SessionManager {
     session.events.push(event);
     if (session.events.length > MAX_TIMELINE_EVENTS) session.events.shift();
     return event;
+    });
   }
 
 
   async listTabs(sessionId: string): Promise<TabSummary[]> {
-    const session = this.sessions.get(sessionId);
-    if (!session) throw new Error("session not found");
+    return this.withSessionOperation(sessionId, async session => {
     const tabs: TabSummary[] = [];
     for (const [tabId, page] of session.pages) {
       let title = "";
@@ -407,11 +429,11 @@ export class SessionManager {
       tabs.push({ tabId, url: safeUrlLabel(page.url()), title: title.slice(0, 160), active: tabId === session.activePageId.value });
     }
     return tabs;
+    });
   }
 
   async createTab(sessionId: string): Promise<TabSummary> {
-    const session = this.sessions.get(sessionId);
-    if (!session) throw new Error("session not found");
+    return this.withSessionOperation(sessionId, async session => {
     if (session.pages.size >= MAX_TABS_PER_SESSION) throw new Error("tab capacity reached");
     const page = await session.context.newPage();
     // Do not depend on Playwright emitting the context "page" event before
@@ -421,34 +443,35 @@ export class SessionManager {
     if (!tabId) throw new Error("tab registration failed");
     session.activePageId.value = tabId;
     return { tabId, url: "about:blank", title: "", active: true };
+    });
   }
 
   async activateTab(sessionId: string, tabId: string): Promise<TabSummary[]> {
-    const session = this.sessions.get(sessionId);
-    if (!session) throw new Error("session not found");
+    return this.withSessionOperation(sessionId, async session => {
     const page = session.pages.get(tabId);
     if (!page) throw new Error("tab not found");
     await page.bringToFront();
     session.activePageId.value = tabId;
     return this.listTabs(sessionId);
+    });
   }
 
   async closeTab(sessionId: string, tabId: string): Promise<TabSummary[]> {
-    const session = this.sessions.get(sessionId);
-    if (!session) throw new Error("session not found");
+    return this.withSessionOperation(sessionId, async session => {
     const page = session.pages.get(tabId);
     if (!page) throw new Error("tab not found");
     if (session.pages.size === 1) throw new Error("cannot close the last tab");
     await page.close();
     return this.listTabs(sessionId);
+    });
   }
 
   async screenshot(sessionId: string): Promise<Buffer> {
-    const session = this.sessions.get(sessionId);
-    if (!session) throw new Error("session not found");
+    return this.withSessionOperation(sessionId, async session => {
     const page = session.pages.get(session.activePageId.value);
     if (!page) throw new Error("active tab not found");
     return page.screenshot({ type: "jpeg", quality: 65, fullPage: false, animations: "disabled" });
+    });
   }
 
   listEvents(sessionId: string): TimelineEvent[] | undefined {
@@ -457,8 +480,12 @@ export class SessionManager {
 
   async close(sessionId: string): Promise<{ closed: boolean; traceStored?: boolean }> {
     const session = this.sessions.get(sessionId);
-    if (!session) return { closed: false };
+    if (!session || session.closing) return { closed: false };
+    session.closing = true;
     this.sessions.delete(sessionId);
+    if (session.activeOperations > 0) {
+      await new Promise<void>(resolve => { session.operationsDrained = resolve; });
+    }
     const tracePath = resolve(session.artifactDirectory, "trace.zip");
     let traceStored = false;
     try {
