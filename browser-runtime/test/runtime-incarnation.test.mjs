@@ -14,7 +14,7 @@ async function freePort() {
 }
 
 async function startWorker(port) {
-  const child = spawn(process.execPath, ["../dist/index.js"], {
+  const child = spawn(process.execPath, ["dist/index.js"], {
     cwd: new URL("..", import.meta.url),
     env: { ...process.env, PORT: String(port), LIXH_BROWSER_WORKER_HOST: "127.0.0.1", LIXH_BROWSER_WORKER_TOKEN: "runtime-test-token" },
     stdio: ["ignore", "ignore", "pipe"]
