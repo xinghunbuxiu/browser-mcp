@@ -140,7 +140,7 @@ export function createAuthStore(pool) {
             [userId]
           );
           const closedSessions = await client.query(
-            "UPDATE browser_session_ownership SET closed_at = now() WHERE user_id = $1 AND closed_at IS NULL RETURNING worker_session_id",
+            "UPDATE browser_session_ownership SET lifecycle_state = 'closed', closed_at = now() WHERE user_id = $1 AND lifecycle_state = 'active' RETURNING worker_session_id",
             [userId]
           );
           closedBrowserSessionIds = closedSessions.rows.map(row => row.worker_session_id);
