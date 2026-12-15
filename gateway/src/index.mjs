@@ -238,7 +238,8 @@ async function expireBrowserSessions() {
   if (sessionCleanupRunning) return;
   sessionCleanupRunning = true;
   try {
-    const cutoffs = sessionExpiryCutoffs(new Date(), sessionPolicy);
+    const databaseClock = await database.pool.query("SELECT now() AS now");
+    const cutoffs = sessionExpiryCutoffs(databaseClock.rows[0].now, sessionPolicy);
     const expired = await database.pool.query(
       `UPDATE browser_session_ownership
        SET lifecycle_state = 'expired', expired_at = COALESCE(expired_at, now())
