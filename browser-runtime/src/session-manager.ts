@@ -268,7 +268,7 @@ export class SessionManager {
           const request = response.request();
           const startedAt = requestStartedAt.get(request);
           recordDiagnostic({
-            tabId, type: "response", requestId: requestIds.get(request), method: request.method().slice(0, 16),
+            tabId, type: "response", ...(requestIds.get(request) ? { requestId: requestIds.get(request)! } : {}), method: request.method().slice(0, 16),
             url: safeUrlLabel(request.url()), status: response.status(),
             ...(startedAt === undefined ? {} : { durationMs: Math.max(0, Date.now() - startedAt) })
           });
@@ -276,7 +276,7 @@ export class SessionManager {
         newPage.on("requestfailed", request => {
           const startedAt = requestStartedAt.get(request);
           recordDiagnostic({
-            tabId, type: "requestfailed", requestId: requestIds.get(request), method: request.method().slice(0, 16),
+            tabId, type: "requestfailed", ...(requestIds.get(request) ? { requestId: requestIds.get(request)! } : {}), method: request.method().slice(0, 16),
             url: safeUrlLabel(request.url()),
             ...(startedAt === undefined ? {} : { durationMs: Math.max(0, Date.now() - startedAt) }),
             ...(request.failure()?.errorText ? { failure: safeDiagnosticText(request.failure()!.errorText) } : {})
