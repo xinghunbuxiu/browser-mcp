@@ -36,7 +36,7 @@ test("serves tools over real Streamable HTTP using the official MCP client", asy
   try {
     await client.connect(transport);
     const tools = await client.listTools();
-    assert.equal(tools.tools.length, 14);
+    assert.equal(tools.tools.length, 15);
     const listTool = tools.tools.find(tool => tool.name === "lixh_browser_list_sessions");
     assert.deepEqual(listTool._meta.securitySchemes, [{ type: "oauth2", scopes: ["browser.sessions.read"] }]);
     const result = await client.callTool({ name: "lixh_browser_list_sessions", arguments: {} });
@@ -84,7 +84,7 @@ test("serves anonymous HTTP discovery and returns a tool-level OAuth challenge",
   try {
     await client.connect(transport);
     const tools = await client.listTools();
-    assert.equal(tools.tools.length, 14);
+    assert.equal(tools.tools.length, 15);
     const result = await client.callTool({ name: "lixh_browser_list_sessions", arguments: {} });
     assert.equal(result.isError, true);
     assert.match(result._meta["mcp/www_authenticate"][0], /resource_metadata=/);
