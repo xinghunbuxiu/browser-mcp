@@ -189,7 +189,7 @@ async function bodyJson(req) {
   return JSON.parse(Buffer.concat(chunks).toString("utf8"));
 }
 function sessionIdFrom(path) {
-  const match = path.match(/^\/api\/lixh-browser\/sessions\/([0-9a-f-]{36})(?:\/(events|diagnostics|actions|snapshot|close|back|forward))?$/i);
+  const match = path.match(/^\/api\/lixh-browser\/sessions\/([0-9a-f-]{36})(?:\/(events|diagnostics|actions|snapshot|close|back|forward|artifacts(?:\/[a-zA-Z0-9._-]+)?))?$/i);
   return match ? { id: match[1], suffix: match[2] ?? "" } : null;
 }
 async function callWorker(path, method, body) {
@@ -631,7 +631,7 @@ const server = createServer(async (req, res) => {
         `SELECT worker_session_id AS "sessionId", profile, created_at AS "createdAt",
                 lifecycle_state AS status, lost_at AS "lostAt"
          FROM browser_session_ownership
-         WHERE user_id = $1 AND lifecycle_state IN ('active', 'lost', 'expired')
+         WHERE user_id = $1 AND lifecycle_state IN ('active', 'lost', 'expired', 'closed')
          ORDER BY created_at DESC`,
         [user.id]
       );
