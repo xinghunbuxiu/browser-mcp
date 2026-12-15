@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { diagnoseTimelineFailures } from "../dist/failure-diagnosis.js";
+import { buildStructuredDiagnosisSummaries, diagnoseTimelineFailures } from "../dist/failure-diagnosis.js";
 const base = { sequence: 7, occurredAt: "2026-12-15T10:00:00.000Z", startedAt: "2026-12-15T10:00:00.000Z", completedAt: "2026-12-15T10:00:01.000Z", tabId: "tab-a", type: "action", action: "click", url: "https://example.com/", outcome: "failed", durationMs: 1000, screenshotAvailable: false, error: "action failed" };
 const diag = (eventId, type, extra = {}) => ({ eventId, occurredAt: "2026-12-15T10:00:00.500Z", tabId: "tab-a", type, ...extra });
 test("zero selector matches are selector_not_found", () => { const [r] = diagnoseTimelineFailures([{ ...base, failureContext: { stage: "locate", selectorMatchCount: 0 } }], []); assert.equal(r.diagnosis.category, "selector_not_found"); assert.equal(r.diagnosis.evidence[0].id, "7"); });
@@ -19,4 +19,23 @@ test("multiple simultaneous signals retain all evidence without claiming causali
   assert.equal(r.diagnosis.category, "network_failed");
   assert.equal(r.diagnosis.confidence, "medium");
   assert.deepEqual(r.diagnosis.evidence.map(item => item.id), ["failed", "http", "page"]);
+});
+
+test("structured summaries contain only resolvable evidence references", () => {
+  const [diagnosed] = diagnoseTimelineFailures([{ ...base, diagnosticEventIds: ["req", "stale"] }], [diag("req", "requestfailed")]);
+  const [summary] = buildStructuredDiagnosisSummaries([diagnosed]);
+  assert.equal(summary.schemaVersion, 1);
+  assert.equal(summary.failureCategory, "network_failed");
+  assert.equal(summary.operation.sequence, base.sequence);
+  assert.deepEqual(summary.evidence.map(item => item.refId), ["7", "req"]);
+  assert.ok(summary.evidence.every(item => item.refType !== "diagnostic" || diagnosed.diagnosticEventIds.includes(item.refId)));
+});
+test("evidence-free structured summaries are downgraded to unknown", () => {
+  const [summary] = buildStructuredDiagnosisSummaries([base]);
+  assert.equal(summary.failureCategory, "unknown");
+  assert.equal(summary.confidence, "low");
+  assert.deepEqual(summary.evidence, []);
+});
+test("successful operations do not produce failure summaries", () => {
+  assert.deepEqual(buildStructuredDiagnosisSummaries([{ ...base, outcome: "success", error: undefined }]), []);
 });

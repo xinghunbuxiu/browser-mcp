@@ -3,7 +3,7 @@ import { mkdir, readFile, readdir, rm, stat, writeFile } from "node:fs/promises"
 import { resolve } from "node:path";
 import { chromium, devices, webkit, type Browser, type BrowserContext, type Page, type Request } from "playwright";
 import { validateExternalUrl } from "./safe-url.js";
-import { diagnoseTimelineFailures } from "./failure-diagnosis.js";
+import { buildStructuredDiagnosisSummaries, diagnoseTimelineFailures } from "./failure-diagnosis.js";
 
 export type DeviceProfile = "android" | "iphone";
 export type SessionSummary = {
@@ -768,6 +768,7 @@ export class SessionManager {
           correlateTimelineDiagnostics(session.events, session.diagnostics),
           session.diagnostics
         );
+        const diagnosisSummaries = buildStructuredDiagnosisSummaries(correlatedEvents);
         const screenshots = (await readdir(session.artifactDirectory))
           .filter(name => /^step-\d+\.png$/.test(name))
           .sort((a, b) => Number(a.match(/\d+/)?.[0]) - Number(b.match(/\d+/)?.[0]));
@@ -780,6 +781,7 @@ export class SessionManager {
           closedAt: new Date().toISOString(),
           traceAvailable: traceStored,
           events: correlatedEvents,
+          diagnosisSummaries,
           diagnostics: session.diagnostics,
           screenshots: await Promise.all(screenshots.map(async name => ({
             name,

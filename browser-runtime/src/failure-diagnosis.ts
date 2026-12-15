@@ -40,3 +40,63 @@ export function diagnoseTimelineFailures(events: TimelineEvent[], diagnostics: D
     return { ...event, diagnosis: { category, confidence, heuristic: true, evidence } };
   });
 }
+
+
+export type StructuredDiagnosisSummary = {
+  schemaVersion: 1;
+  operation: { sequence: number; tabId: string; startedAt: string; completedAt: string };
+  summary: string;
+  failureCategory: NonNullable<TimelineEvent["diagnosis"]>["category"];
+  confidence: NonNullable<TimelineEvent["diagnosis"]>["confidence"];
+  heuristic: true;
+  evidence: Array<
+    | { refType: "operation"; refId: string; detail: string }
+    | { refType: "diagnostic"; refId: string; detail: string }
+  >;
+};
+
+const diagnosisLabels: Record<StructuredDiagnosisSummary["failureCategory"], string> = {
+  selector_not_found: "未找到目标元素",
+  selector_ambiguous: "目标元素匹配不唯一",
+  element_not_visible: "目标元素不可见",
+  navigation_failed: "页面导航未成功",
+  network_failed: "检测到请求传输失败",
+  http_response_error: "服务器返回 HTTP 错误状态",
+  page_error: "页面发生未捕获异常",
+  browser_timeout: "浏览器操作超时",
+  unknown: "现有证据不足以确定失败类型"
+};
+
+export function buildStructuredDiagnosisSummaries(events: TimelineEvent[]): StructuredDiagnosisSummary[] {
+  return events
+    .filter(event => event.outcome === "failed" || Boolean(event.error))
+    .map(event => {
+      const diagnosis = event.diagnosis;
+      const failureCategory = diagnosis?.category ?? "unknown";
+      const confidence = diagnosis?.confidence ?? "low";
+      const evidence = (diagnosis?.evidence ?? []).flatMap(item => {
+        if (item.source === "operation" && item.id === String(event.sequence)) {
+          return [{ refType: "operation" as const, refId: item.id, detail: item.detail }];
+        }
+        if (item.source === "diagnostic" && (event.diagnosticEventIds ?? []).includes(item.id)) {
+          return [{ refType: "diagnostic" as const, refId: item.id, detail: item.detail }];
+        }
+        return [];
+      });
+      const safeCategory = evidence.length === 0 ? "unknown" : failureCategory;
+      return {
+        schemaVersion: 1 as const,
+        operation: {
+          sequence: event.sequence,
+          tabId: event.tabId,
+          startedAt: event.startedAt,
+          completedAt: event.completedAt
+        },
+        summary: diagnosisLabels[safeCategory],
+        failureCategory: safeCategory,
+        confidence: evidence.length === 0 ? "low" as const : confidence,
+        heuristic: true as const,
+        evidence
+      };
+    });
+}

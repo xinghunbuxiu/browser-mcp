@@ -40,3 +40,8 @@ The classifier is deliberately conservative: selector absence requires an observ
 ## Network waterfall
 
 Network diagnostics now carry a random per-request correlation ID shared by the request-start and terminal response/request-failure records. The Console pairs those records to render a relative-time waterfall, including unfinished requests when no terminal event was captured. Older archives without request IDs remain readable: terminal events are positioned using their recorded duration when available. The waterfall shows sanitized origin/path URLs only (query strings and fragments are removed), method, HTTP status or transport failure, and elapsed time. It does not collect request or response bodies, cookies, or headers. Rows are ordered by observed start time; overlap is expected and does not establish causality.
+
+
+## Machine-readable diagnosis summaries
+
+Manifest schema version 1 includes a `diagnosisSummaries` array for failed operations. Each entry carries a stable schema version, operation sequence/tab/time references, a concise category label, heuristic confidence, and evidence references. Diagnostic references are retained only when their IDs are present in that operation's correlated diagnostic ID list; operation evidence must refer to that operation's sequence. If no verifiable evidence remains, the summary is downgraded to `unknown` with low confidence. These summaries are derived locally from captured evidence; no model API or third-party service is called. Consumers must resolve references against the manifest's `events` and `diagnostics` arrays and must not interpret temporal association as causation.
