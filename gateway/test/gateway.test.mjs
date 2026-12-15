@@ -25,7 +25,7 @@ async function waitFor(url, child) {
 test("gateway authenticates users, proxies owned sessions and protects Worker token", { skip: !process.env.LIXH_BROWSER_DATABASE_URL }, async t => {
   const workerPort = await freePort();
   const gatewayPort = await freePort();
-  const workerSessions = new Set();
+  const workerSessions = new Set();\n  const workerClosedSessions = new Set();
   let workerInstanceId = "523e4567-e89b-42d3-a456-426614174000";
   let workerInventoryStatus = 200;
   let workerSessionSequence = 0;
@@ -53,9 +53,22 @@ test("gateway authenticates users, proxies owned sessions and protects Worker to
     if (url.pathname.endsWith("/tabs/423e4567-e89b-42d3-a456-426614174000/activate")) { res.writeHead(404).end(JSON.stringify({ error: "tab not found" })); return; }
     if (url.pathname.includes("/tabs/") && url.pathname.endsWith("/activate")) { res.end(JSON.stringify({ tabs: [] })); return; }
     if (url.pathname.includes("/tabs/") && url.pathname.endsWith("/close")) { res.end(JSON.stringify({ tabs: [] })); return; }
+    if (url.pathname.endsWith("/artifacts")) {
+      const sessionId = url.pathname.split("/")[3];
+      if (!workerClosedSessions.has(sessionId)) { res.writeHead(404).end(JSON.stringify({ error: "trace artifacts not found" })); return; }
+      res.end(JSON.stringify({ manifest: { schemaVersion: 1, sessionId, traceAvailable: true, events: [], screenshots: [] } }));
+      return;
+    }
+    if (url.pathname.endsWith("/artifacts/trace.zip")) {
+      const sessionId = url.pathname.split("/")[3];
+      if (!workerClosedSessions.has(sessionId)) { res.writeHead(404).end(JSON.stringify({ error: "artifact not found" })); return; }
+      res.setHeader("content-type", "application/zip");
+      res.end(Buffer.from([0x50, 0x4b, 0x03, 0x04, 0x00]));
+      return;
+    }
     if (url.pathname.endsWith("/events")) { res.end(JSON.stringify({ events: [] })); return; }
     if (url.pathname.endsWith("/screenshot")) { res.setHeader("content-type", "image/jpeg"); res.end(Buffer.from([0xff, 0xd8, 0xff, 0xd9])); return; }
-    if (url.pathname.endsWith("/close")) { workerSessions.delete(url.pathname.split("/")[3]); res.end(JSON.stringify({ closed: true })); return; }
+    if (url.pathname.endsWith("/close")) { const sessionId = url.pathname.split("/")[3]; workerSessions.delete(sessionId); workerClosedSessions.add(sessionId); res.end(JSON.stringify({ closed: true, traceStored: true })); return; }
     res.end(JSON.stringify({ event: { outcome: "success" } }));
   });
   worker.listen(workerPort, "127.0.0.1");
@@ -418,10 +431,19 @@ test("gateway authenticates users, proxies owned sessions and protects Worker to
   });
   assert.equal(missingCloseScope.status, 403);
   assert.equal((await missingCloseScope.json()).error, "insufficient_scope");
+  const traceBeforeClose = await fetch(base + "/api/lixh-browser/sessions/" + consoleSessionId + "/artifacts", { headers });
+  assert.equal(traceBeforeClose.status, 409, "trace artifacts must not be exposed while the BrowserContext is active");
   const consoleSessionClosed = await fetch(base + "/api/lixh-browser/sessions/" + consoleSessionId + "/close", {
     method: "POST", headers
   });
   assert.equal(consoleSessionClosed.status, 200, "the Console owner must be able to close its own MCP-adjacent session");
+  const traceManifestResponse = await fetch(base + "/api/lixh-browser/sessions/" + consoleSessionId + "/artifacts", { headers });
+  assert.equal(traceManifestResponse.status, 200, "the owner can read the archived trace manifest after close");
+  assert.equal((await traceManifestResponse.json()).manifest.sessionId, consoleSessionId);
+  const traceZipResponse = await fetch(base + "/api/lixh-browser/sessions/" + consoleSessionId + "/artifacts/trace.zip", { headers });
+  assert.equal(traceZipResponse.status, 200);
+  assert.match(traceZipResponse.headers.get("content-type"), /application\\/zip/);
+  assert.equal(Buffer.from(await traceZipResponse.arrayBuffer()).subarray(0, 2).toString("ascii"), "PK");
   const refreshReplay = await exchange({
     grant_type: "refresh_token", client_id: oauthClient.id,
     refresh_token: initialTokens.refresh_token, resource: "https://resource.example/mcp"
@@ -452,6 +474,8 @@ test("gateway authenticates users, proxies owned sessions and protects Worker to
   assert.equal(bobLogin.status, 200);
   const bobCookie = bobLogin.headers.get("set-cookie").split(";")[0];
   const bobHeaders = { cookie: bobCookie, origin, "content-type": "application/json" };
+  const bobTrace = await fetch(base + "/api/lixh-browser/sessions/" + consoleSessionId + "/artifacts/trace.zip", { headers: bobHeaders });
+  assert.equal(bobTrace.status, 404, "trace artifacts must remain inaccessible to other users");
   const bobSessions = await fetch(base + "/api/lixh-browser/sessions", { headers: bobHeaders });
   assert.equal((await bobSessions.json()).sessions.length, 0, "a new user must not see another user's browser sessions");
   const bobCrossUserSession = await fetch(base + "/api/lixh-browser/sessions/123e4567-e89b-42d3-a456-426614174000/events", { headers: bobHeaders });
