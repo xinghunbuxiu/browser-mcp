@@ -300,14 +300,32 @@ export class SessionManager {
     if (!page) throw new Error("active tab not found");
     if (!input || typeof input !== "object" || Array.isArray(input)) throw new Error("invalid action");
     const action = input as Record<string, unknown>;
-    const allowed = new Set(["click", "fill", "type", "scroll", "wait", "select", "press", "click_at", "drag", "wheel"]);
+    const allowed = new Set(["click", "fill", "type", "scroll", "wait", "select", "press", "click_at", "drag", "wheel", "click_ref", "fill_ref"]);
     type BrowserActionType = "click" | "fill" | "type" | "scroll" | "wait" | "select" | "press" | "click_at" | "drag" | "wheel";
     if (typeof action.type !== "string" || !allowed.has(action.type)) throw new Error("unsupported action");
-    const actionType = action.type as BrowserActionType;
+    const requestedActionType = action.type;
+    const referenceAction = requestedActionType === "click_ref" || requestedActionType === "fill_ref";
+    const actionType = (requestedActionType === "click_ref" ? "click" : requestedActionType === "fill_ref" ? "fill" : requestedActionType) as BrowserActionType;
     const coordinateAction = actionType === "click_at" || actionType === "drag";
     const wheelAction = actionType === "wheel";
-    const allowedFields = actionType === "click_at" ? ["type", "x", "y"] : actionType === "drag" ? ["type", "x", "y", "toX", "toY"] : wheelAction ? ["type", "deltaX", "deltaY"] : ["type", "selector", "value", "timeoutMs"];
+    const allowedFields = referenceAction ? ["type", "ref_id", "snapshot_id", ...(requestedActionType === "fill_ref" ? ["value"] : [])] :
+      actionType === "click_at" ? ["type", "x", "y"] : actionType === "drag" ? ["type", "x", "y", "toX", "toY"] : wheelAction ? ["type", "deltaX", "deltaY"] : ["type", "selector", "value", "timeoutMs"];
     if (Object.keys(action).some(key => !allowedFields.includes(key))) throw new Error("unexpected action field");
+    let resolvedSelector: string | undefined;
+    if (referenceAction) {
+      if (typeof action.ref_id !== "string" || typeof action.snapshot_id !== "string") throw new Error("element reference and snapshot id are required");
+      const reference = session.elementReferences.get(action.ref_id);
+      const tabId = session.activePageId.value;
+      if (!reference || reference.pageId !== tabId ||
+          reference.documentVersion !== (session.documentVersions.get(tabId) ?? -1) ||
+          session.snapshotIds.get(tabId) !== action.snapshot_id) {
+        throw new Error("stale element reference; take a new page snapshot");
+      }
+      if (requestedActionType === "fill_ref" && !["input", "textarea"].includes(reference.tag)) {
+        throw new Error("fill_ref only supports input and textarea elements");
+      }
+      resolvedSelector = `[data-lixh-ref="${reference.value}"]`;
+    }
     if (coordinateAction) {
       const { width, height } = page.viewportSize() ?? { width: 0, height: 0 };
       const coords = actionType === "drag" ? [action.x, action.y, action.toX, action.toY] : [action.x, action.y];
@@ -322,9 +340,9 @@ export class SessionManager {
           (action.deltaX === 0 && action.deltaY === 0)) {
         throw new Error("wheel deltas must be non-zero integers between -2000 and 2000");
       }
-    } else if (typeof action.selector !== "string" || action.selector.length < 1 ||
+    } else if (!referenceAction && (typeof action.selector !== "string" || action.selector.length < 1 ||
         action.selector.length > MAX_SELECTOR_LENGTH || action.selector.startsWith("//") ||
-        /^(xpath|text|role|label|placeholder|has-text)=/i.test(action.selector)) {
+        /^(xpath|text|role|label|placeholder|has-text)=/i.test(action.selector))) {
       throw new Error("invalid CSS selector");
     }
     const timeout = typeof action.timeoutMs === "number" && Number.isInteger(action.timeoutMs)
@@ -354,7 +372,7 @@ export class SessionManager {
         finally { await page.mouse.up(); }
       } else {
         actionStage = "locate";
-        const locator = page.locator(`css=${action.selector as string}`);
+        const locator = page.locator(referenceAction ? resolvedSelector! : `css=${action.selector as string}`);
         targetLocator = locator;
         if (await locator.count() !== 1) throw new Error("selector must match exactly one element");
         actionStage = "visible";
