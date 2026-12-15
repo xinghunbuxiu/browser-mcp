@@ -717,7 +717,13 @@ const server = createServer(async (req, res) => {
           .filter(type => ["console", "pageerror", "request", "response", "requestfailed"].includes(type));
         const query = new URLSearchParams({ limit: String(limit) });
         for (const type of types) query.append("type", type);
-        const result = await callSessionWorker(session.id, `/v1/sessions/${session.id}/diagnostics?${query}`, "GET");
+        const result = await callWorker(`/v1/sessions/${session.id}/diagnostics?${query}`, "GET");
+        if (result.status === 404 && result.data?.error === "session not found") {
+          await database.pool.query(
+            "UPDATE browser_session_ownership SET lifecycle_state = 'lost', lost_at = COALESCE(lost_at, now()) WHERE worker_session_id = $1 AND lifecycle_state = 'active'",
+            [session.id]
+          );
+        }
         return json(res, result.status, result.data);
       }
       if (session.suffix === "snapshot" && req.method === "GET") {
