@@ -254,7 +254,7 @@ async function expireBrowserSessions() {
          WHERE lifecycle_state = 'expired' AND runtime_cleanup_completed_at IS NULL
            AND (runtime_cleanup_attempted_at IS NULL
              OR runtime_cleanup_attempted_at <= now() - interval '1 minute')
-         ORDER BY expired_at FOR UPDATE SKIP LOCKED LIMIT 100
+         ORDER BY expired_at LIMIT 100 FOR UPDATE SKIP LOCKED
        )
        UPDATE browser_session_ownership AS ownership
        SET runtime_cleanup_attempted_at = now()
