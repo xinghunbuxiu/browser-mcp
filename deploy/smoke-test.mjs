@@ -175,10 +175,8 @@ async function callMcp(method, params, { initialize = false } = {}) {
     throw new Error(`MCP ${method} failed: ${response.status} ${response.body.toString("utf8").slice(0, 400)}`);
   }
   if (initialize) {
-    mcpSessionId = response.headers["mcp-session-id"];
-    if (typeof mcpSessionId !== "string" || !mcpSessionId) {
-      throw new Error("MCP initialize response did not include a session ID");
-    }
+    const sessionHeader = response.headers["mcp-session-id"];
+    mcpSessionId = typeof sessionHeader === "string" && sessionHeader ? sessionHeader : null;
   }
   return parseMcpPayload(response);
 }
@@ -197,7 +195,7 @@ await httpCall("/mcp", "POST", null, {
 }, {
   authorization: `Bearer ${tokenData.access_token}`,
   accept: "application/json, text/event-stream",
-  "mcp-session-id": mcpSessionId,
+  ...(mcpSessionId ? { "mcp-session-id": mcpSessionId } : {}),
   "mcp-protocol-version": "2025-03-26"
 });
 const listedTools = await callMcp("tools/list", {});
