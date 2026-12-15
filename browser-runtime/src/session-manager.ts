@@ -308,7 +308,7 @@ export class SessionManager {
     const actionType = (requestedActionType === "click_ref" ? "click" : requestedActionType === "fill_ref" ? "fill" : requestedActionType) as BrowserActionType;
     const coordinateAction = actionType === "click_at" || actionType === "drag";
     const wheelAction = actionType === "wheel";
-    const allowedFields = referenceAction ? ["type", "ref_id", "snapshot_id", ...(requestedActionType === "fill_ref" ? ["value"] : [])] :
+    const allowedFields = referenceAction ? ["type", "ref_id", "snapshot_id", "timeoutMs", ...(requestedActionType === "fill_ref" ? ["value"] : [])] :
       actionType === "click_at" ? ["type", "x", "y"] : actionType === "drag" ? ["type", "x", "y", "toX", "toY"] : wheelAction ? ["type", "deltaX", "deltaY"] : ["type", "selector", "value", "timeoutMs"];
     if (Object.keys(action).some(key => !allowedFields.includes(key))) throw new Error("unexpected action field");
     let resolvedSelector: string | undefined;
