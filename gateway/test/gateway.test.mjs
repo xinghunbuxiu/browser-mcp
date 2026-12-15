@@ -26,20 +26,21 @@ test("gateway authenticates users, proxies owned sessions and protects Worker to
   const workerPort = await freePort();
   const gatewayPort = await freePort();
   const workerSessions = new Set();
+  let workerInstanceId = "523e4567-e89b-42d3-a456-426614174000";
   let workerSessionSequence = 0;
   const worker = createServer(async (req, res) => {
     assert.equal(req.headers.authorization, "Bearer worker-secret");
     const url = new URL(req.url, "http://worker");
     res.setHeader("content-type", "application/json");
     if (req.method === "GET" && url.pathname === "/v1/sessions") {
-      res.end(JSON.stringify({ sessions: [...workerSessions].map(sessionId => ({ sessionId })) }));
+      res.end(JSON.stringify({ workerInstanceId, sessions: [...workerSessions].map(sessionId => ({ sessionId })) }));
       return;
     }
     if (req.method === "POST" && url.pathname === "/v1/sessions") {
       const body = await new Promise(resolve => { let s = ""; req.on("data", c => s += c); req.on("end", () => resolve(JSON.parse(s))); });
       const sessionId = "123e4567-e89b-42d3-a456-" + String(426614174000 + workerSessionSequence++).padStart(12, "0");
       workerSessions.add(sessionId);
-      res.writeHead(201).end(JSON.stringify({ session: { sessionId, profile: body.profile, createdAt: "2026-01-01T00:00:00.000Z" } }));
+      res.writeHead(201).end(JSON.stringify({ session: { sessionId, profile: body.profile, createdAt: "2026-01-01T00:00:00.000Z" }, workerInstanceId }));
       return;
     }
     if (url.pathname.endsWith("/tabs") && req.method === "GET") { res.end(JSON.stringify({ tabs: [{ tabId: "223e4567-e89b-42d3-a456-426614174000", url: "https://example.com/", title: "Example", active: true }] })); return; }
@@ -506,10 +507,18 @@ test("gateway authenticates users, proxies owned sessions and protects Worker to
   const restoredOwnership = await fetch(base + "/api/lixh-browser/sessions", { headers });
   assert.equal((await restoredOwnership.json()).sessions.length, 1, "browser session ownership must survive Gateway restart");
 
-  workerSessions.clear(); // Simulate a Worker restart losing its in-memory sessions.
+  workerSessions.clear();
+  workerInstanceId = "623e4567-e89b-42d3-a456-426614174000"; // A new process incarnation proves the Runtime restarted.
   const afterWorkerRestart = await fetch(base + "/api/lixh-browser/sessions", { headers });
   assert.equal(afterWorkerRestart.status, 200);
-  assert.deepEqual((await afterWorkerRestart.json()).sessions, [], "stale Gateway ownership must be pruned after Worker restart");
+  const lostInventory = (await afterWorkerRestart.json()).sessions;
+  assert.equal(lostInventory.length, 1, "lost sessions remain visible as durable history");
+  assert.equal(lostInventory[0].status, "lost", "a new Runtime incarnation must mark old contexts lost, not closed");
+  const lostSessionControl = await fetch(base + "/api/lixh-browser/sessions/" + lostInventory[0].sessionId + "/actions", {
+    method: "POST", headers,
+    body: JSON.stringify({ action: "click", selector: "#button" })
+  });
+  assert.equal(lostSessionControl.status, 404, "lost sessions must reject all browser controls");
   const logout = await fetch(base + "/api/auth/logout", { method: "POST", headers });
   assert.equal(logout.status, 200);
   const afterLogout = await fetch(base + "/api/lixh-browser/sessions", { headers: { cookie } });
