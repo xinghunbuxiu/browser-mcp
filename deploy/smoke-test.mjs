@@ -202,7 +202,8 @@ const listedTools = await callMcp("tools/list", {});
 const toolNames = (listedTools.result?.tools ?? []).map(tool => tool.name);
 if (!toolNames.includes("lixh_browser_create_session") ||
     !toolNames.includes("lixh_browser_navigate") ||
-    !toolNames.includes("lixh_browser_snapshot") ||\n    !toolNames.includes("lixh_browser_diagnostics") ||
+    !toolNames.includes("lixh_browser_snapshot") ||
+    !toolNames.includes("lixh_browser_diagnostics") ||
     !toolNames.includes("lixh_browser_perform_action") ||
     !toolNames.includes("lixh_browser_screenshot")) {
   throw new Error("MCP tool catalog is missing required browser operations");
