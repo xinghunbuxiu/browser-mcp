@@ -1,0 +1,39 @@
+# Lixh Browser security boundaries
+
+This document records the current Compose deployment boundary. It is a security baseline, not a claim that a containerized browser is a complete hostile-code sandbox.
+
+## Network egress
+
+- `control` is an internal Docker network. Browser Runtime and Gateway are attached to this network and have no direct Internet route.
+- Egress Proxy is the only service attached to both `control` and `internet`; browser traffic is configured to use it.
+- Runtime launches Chromium and WebKit with the configured forward proxy. Production startup fails if the Runtime proxy is not configured.
+- Squid accepts HTTPS CONNECT on port 443 only. Plain HTTP and non-standard destination ports are denied.
+- Squid destination ACLs deny private, loopback, link-local, carrier-grade NAT, documentation, benchmarking, multicast, reserved IPv4 and special-use IPv6 ranges.
+- Runtime URL validation rejects non-HTTPS URLs, URL credentials, non-standard ports, local/reserved hostname suffixes, single-label hostnames and non-public IP literals.
+- Runtime request interception validates each HTTP(S) request and redirect. WebSockets and service workers are blocked in this deployment profile.
+
+## Automated verification
+
+The Compose E2E workflow checks that the Egress Proxy rejects representative IPv4 and IPv6 special-use destinations, including loopback, RFC1918, link-local, CGNAT, IPv4-mapped IPv6 and deprecated IPv6 site-local addresses. It also runs the end-to-end HTTPS navigation and screenshot flow through the proxy.
+
+The proxy image build runs Squid's configuration parser before producing the runtime image.
+
+These checks validate the configured ACLs and network path; they are not a full DNS rebinding penetration test. A dedicated test resolver and controlled rebinding domain should be added before exposing the service to untrusted tenants at scale.
+
+## Process and storage isolation
+
+- Browser Runtime runs as the non-root `pwuser` account.
+- Runtime, Gateway, MCP and Egress containers use read-only root filesystems, dropped Linux capabilities, `no-new-privileges`, and process/memory/CPU limits.
+- Browser artifacts are stored in a Runtime-only volume. There is no public artifact download endpoint.
+- Browser contexts are isolated per session; cookies and local storage are not exported as a recovery feature.
+- Runtime session close rejects new operations, drains in-flight BrowserContext operations, stops tracing and closes the context. Closing contexts continue to count against worker capacity until the close path finishes.
+
+These container controls do not provide a separate kernel. Production deployments handling hostile websites or mutually untrusted tenants should add stronger OS-level isolation (for example, per-worker VMs or a hardened sandbox runtime), network policy enforcement, resource monitoring and an independently reviewed threat model.
+
+## Remaining security work
+
+- Run a controlled DNS rebinding test against the actual Squid resolver and outbound connection path.
+- Review Console CSRF, Origin, cookie and reverse-proxy trust assumptions against the final public hostname and ingress.
+- Review OAuth client metadata, token audience, resource and scope handling against the final ChatGPT connector registration.
+- Add production monitoring, secret rotation, database backup/restore drills and artifact retention controls.
+- Implement multi-worker routing only with explicit worker identity and ownership reconciliation; the current deployment uses one configured Runtime endpoint.
