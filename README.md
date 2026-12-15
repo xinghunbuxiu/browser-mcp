@@ -13,11 +13,11 @@ This repository is being migrated in stages from the original platform repositor
 | --- | --- | --- |
 | Browser Runtime | `browser-runtime/` | Migrated; prototype limitations remain |
 | MCP Server | `src/` | Migrated and independently tested |
-| Gateway / OAuth / identity | Original platform repository, `cloud/gateway/` | Migration pending |
+| Gateway / OAuth / identity | `gateway/` | Migrated; integration CI passed |
 | Browser Console | Original platform repository, `cloud/console/` | Migration pending |
 | Deployment stack | Original platform repository, `cloud/deploy/` | Migration pending |
 
-The old platform repository remains the integration/deployment source until Gateway, Console and deployment configuration are migrated and the complete stack is verified. The old Worker copy must not be deleted before that cutover.
+The old platform repository remains the integration/deployment source until Console and deployment configuration are migrated and the complete stack is verified. The old Worker copy must not be deleted before that cutover.
 
 ## Browser Runtime
 
@@ -44,6 +44,30 @@ Run its test suite:
 cd browser-runtime
 npm install
 npm test
+```
+
+## Gateway
+
+Requirements: Node.js 22+ and PostgreSQL 16+.
+
+The Gateway owns user identity, login sessions, OAuth 2.1 authorization, token validation, browser-session ownership and the only authorized path to the Browser Runtime. It applies checksum-verified SQL migrations at startup.
+
+```sh
+cd gateway
+npm install
+LIXH_BROWSER_DATABASE_URL='postgresql://user:password@127.0.0.1:5432/lixh_browser' \\
+LIXH_BROWSER_WORKER_TOKEN='replace-with-a-long-random-secret' \\
+LIXH_BROWSER_BOOTSTRAP_PASSWORD='replace-with-a-unique-password' \\
+npm start
+```
+
+Gateway listens on `127.0.0.1:4319` by default. Keep it behind a trusted HTTPS reverse proxy. Do not expose the Browser Runtime or its control API publicly.
+
+Run Gateway unit and integration tests with PostgreSQL available and root MCP dependencies installed:
+
+```sh
+npm install
+cd gateway && npm install && npm test
 ```
 
 ## MCP Server
