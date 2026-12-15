@@ -27,7 +27,8 @@ This keeps browser login cookies, OAuth endpoints and MCP on one public origin. 
 
 ## Network boundaries
 
-- The `control` network is internal. Browser Runtime has no direct Internet route.
+- The `control` network is internal. Browser Runtime and Gateway have no direct Internet route.
+- Console joins a separate host-ingress `edge` network so the loopback-published port can be reached by the host HTTPS reverse proxy; its other service traffic remains on `control`.
 - Only the egress proxy joins both `control` and `internet`; Browser Runtime and Gateway can reach external HTTPS only through this proxy.
 - Gateway uses the proxy only for allowlisted OAuth Client ID Metadata Document retrieval; its other application requests remain on the private control network.
 - Squid permits CONNECT to TCP/443 and denies special-use/private destination ranges.

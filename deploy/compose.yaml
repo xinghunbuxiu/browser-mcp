@@ -65,6 +65,11 @@ services:
       - control
     expose:
       - "4318"
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:4318/health').then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"]
+      interval: 10s
+      timeout: 3s
+      retries: 10
 
   mcp:
     build:
@@ -121,9 +126,11 @@ services:
       egress-proxy:
         condition: service_started
       browser-runtime:
-        condition: service_started
+        condition: service_healthy
       database:
         condition: service_healthy
+      egress-proxy:
+        condition: service_started
     read_only: true
     tmpfs:
       - /tmp:size=64m,noexec,nosuid
@@ -137,6 +144,11 @@ services:
       - control
     expose:
       - "4319"
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:4319/health').then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"]
+      interval: 10s
+      timeout: 3s
+      retries: 10
 
   console:
     build:
@@ -144,8 +156,10 @@ services:
       dockerfile: Dockerfile
     restart: unless-stopped
     depends_on:
-      - gateway
-      - mcp
+      gateway:
+        condition: service_healthy
+      mcp:
+        condition: service_healthy
     ports:
       - "127.0.0.1:4173:8080"
     read_only: true
@@ -161,10 +175,13 @@ services:
     cpus: 0.5
     networks:
       - control
+      - edge
 
 networks:
   control:
     internal: true
+  edge:
+    driver: bridge
   internet:
     driver: bridge
 
