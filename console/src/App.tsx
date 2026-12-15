@@ -209,7 +209,7 @@ export default function App() {
           <div className="card-head">
             <div><h3>操作追踪</h3><p>{traceManifest.profile === "android" ? "Android / Chromium" : "iPhone / WebKit"} · {traceManifest.events.length} 个操作 · {traceManifest.diagnostics.length} 条诊断</p></div>
             <div className="trace-header-actions">
-              <button className="text-button" onClick={() => setShowScreenshotGallery(value => !value)}>{showScreenshotGallery ? "收起截图库" : "截图库（" + traceManifest.screenshots.length + "）"}</button>
+              <button className="text-button" onClick={() => setShowScreenshotGallery(value => !value)}>{showScreenshotGallery ? "收起截图库" : `截图库（${traceManifest.screenshots.length}）`}</button>
               {traceManifest.traceAvailable && <a className="text-button" href={API + "/sessions/" + traceManifest.sessionId + "/artifacts/trace.zip"} download="lixh-trace.zip">下载 Playwright Trace</a>}
             </div>
           </div>
@@ -282,8 +282,8 @@ export default function App() {
                 return textMatch && kindMatch;
               }).slice(-100).reverse().map(item => <div className="trace-diagnostic" key={item.eventId}>
                 <span className={item.type === "pageerror" || item.level === "error" || item.type === "requestfailed" || (item.status ?? 0) >= 400 ? "diagnostic-kind error" : "diagnostic-kind"}>{item.type.toUpperCase()}</span>
-                <small>{item.method ? item.method + " " : ""}{item.message || item.failure || item.url || "—"}{item.status ? " · HTTP " + item.status : ""}</small>
-                <time>{new Date(item.occurredAt).toLocaleTimeString()}{item.durationMs === undefined ? "" : " · " + item.durationMs + " ms"}</time>
+                <small>{item.method ? item.method + " " : ""}{item.message || item.failure || item.url || "—"}{item.status ? ` · HTTP ${item.status}` : ""}</small>
+                <time>{new Date(item.occurredAt).toLocaleTimeString()}{item.durationMs === undefined ? "" : ` · ${item.durationMs} ms`}</time>
               </div>)}
               {!traceManifest.diagnostics.length && <div className="quiet-empty">没有捕获到诊断事件。</div>}
               {!!traceManifest.diagnostics.length && !traceManifest.diagnostics.some(item => {
