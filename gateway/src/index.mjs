@@ -89,7 +89,8 @@ function requiredBrowserScope(method, pathname) {
   const session = sessionIdFrom(pathname);
   if (!session) return null;
   if (session.suffix === "close" && method === "POST") return oauthScope.sessionsClose;
-  if (session.suffix === "events" && method === "GET") return oauthScope.sessionsRead;\n  if (session.suffix === "diagnostics" && method === "GET") return oauthScope.sessionsRead;
+  if (session.suffix === "events" && method === "GET") return oauthScope.sessionsRead;
+  if (session.suffix === "diagnostics" && method === "GET") return oauthScope.sessionsRead;
   if (session.suffix === "snapshot" && method === "GET") return oauthScope.sessionsRead;
   if (["actions", "back", "forward", ""].includes(session.suffix) && method === "POST") {
     return oauthScope.sessionsControl;
