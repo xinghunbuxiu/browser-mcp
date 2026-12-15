@@ -184,6 +184,31 @@ const server = createServer(async (req, res) => {
     return;
   }
 
+  const artifactsMatch = url.pathname.match(/^\/v1\/sessions\/([0-9a-f-]{36})\/artifacts(?:\/([a-zA-Z0-9._-]+))?$/i);
+  if (req.method === "GET" && artifactsMatch) {
+    const sessionId = artifactsMatch[1]!;
+    const artifactName = artifactsMatch[2];
+    if (!artifactName) {
+      const manifest = await manager.readArtifactManifest(sessionId);
+      send(res, manifest ? 200 : 404, manifest ? { manifest } : { error: "trace artifacts not found" });
+      return;
+    }
+    const artifact = await manager.readArtifact(sessionId, artifactName);
+    if (!artifact) {
+      send(res, 404, { error: "artifact not found" });
+      return;
+    }
+    res.writeHead(200, {
+      "content-type": artifact.contentType,
+      "content-length": artifact.data.length,
+      "cache-control": "private, no-store",
+      "x-content-type-options": "nosniff",
+      ...(artifactName.endsWith(".zip") ? { "content-disposition": 'attachment; filename="lixh-trace.zip"' } : {})
+    });
+    res.end(artifact.data);
+    return;
+  }
+
   const eventsMatch = url.pathname.match(/^\/v1\/sessions\/([0-9a-f-]{36})\/events$/i);
   if (req.method === "GET" && eventsMatch) {
     const events = manager.listEvents(eventsMatch[1]!);
