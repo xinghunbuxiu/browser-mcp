@@ -25,7 +25,8 @@ async function waitFor(url, child) {
 test("gateway authenticates users, proxies owned sessions and protects Worker token", { skip: !process.env.LIXH_BROWSER_DATABASE_URL }, async t => {
   const workerPort = await freePort();
   const gatewayPort = await freePort();
-  const workerSessions = new Set();\n  const workerClosedSessions = new Set();
+  const workerSessions = new Set();
+  const workerClosedSessions = new Set();
   let workerInstanceId = "523e4567-e89b-42d3-a456-426614174000";
   let workerInventoryStatus = 200;
   let workerSessionSequence = 0;
