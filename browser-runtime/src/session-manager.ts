@@ -219,7 +219,7 @@ export class SessionManager {
         };
         newPage.on("console", message => {
           const rawType = message.type();
-          const level: NonNullable<DiagnosticEvent["level"]> = ["log", "info", "warn", "error", "debug"].includes(rawType) ? rawType as NonNullable<DiagnosticEvent["level"]> : "log";
+          const level: NonNullable<DiagnosticEvent["level"]> = rawType === "warning" ? "warn" : ["log", "info", "warn", "error", "debug"].includes(rawType) ? rawType as NonNullable<DiagnosticEvent["level"]> : "log";
           recordDiagnostic({ tabId, type: "console", level, message: safeDiagnosticText(message.text()) });
         });
         newPage.on("pageerror", error => {
