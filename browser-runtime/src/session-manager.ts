@@ -495,6 +495,8 @@ export class SessionManager {
     const page = session.pages.get(tabId);
     if (!page) throw new Error("tab not found");
     await page.bringToFront();
+    for (const id of session.elementReferences.keys()) session.elementReferences.delete(id);
+    session.snapshotIds.clear();
     session.activePageId.value = tabId;
     return this.listTabs(sessionId);
     });
