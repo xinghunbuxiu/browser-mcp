@@ -55,6 +55,22 @@ test("closing a session drains an in-flight navigation before stopping its trace
     const result = await closing;
     assert.equal(result.closed, true);
     assert.equal(manager.get(session.sessionId), undefined);
+    const manifest = await manager.readArtifactManifest(session.sessionId);
+    assert.ok(manifest, "closed sessions must persist an artifact manifest");
+    assert.equal(manifest.sessionId, session.sessionId);
+    assert.equal(manifest.traceAvailable, true);
+    assert.equal(manifest.events.length, 1);
+    assert.equal(manifest.events[0].outcome, "success");
+    assert.equal(manifest.screenshots.length, 1);
+    const trace = await manager.readArtifact(session.sessionId, "trace.zip");
+    assert.ok(trace, "the trace ZIP must be readable after the BrowserContext closes");
+    assert.equal(trace.contentType, "application/zip");
+    assert.equal(trace.data.subarray(0, 2).toString("ascii"), "PK");
+    const timeline = await manager.readArtifact(session.sessionId, "timeline.json");
+    assert.ok(timeline);
+    assert.equal(JSON.parse(timeline.data.toString("utf8")).events.length, 1);
+    assert.equal(await manager.readArtifact(session.sessionId, "../trace.zip"), undefined);
+    assert.equal(await manager.readArtifact(session.sessionId, "step-999999.png"), undefined);
   } finally {
     releaseResponse();
     await manager.shutdown();
