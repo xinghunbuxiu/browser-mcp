@@ -6,7 +6,8 @@ type ActionType = "click" | "fill" | "type" | "scroll" | "wait" | "select" | "pr
 type TabItem = { tabId: string; url: string; title: string; active: boolean };
 type EventItem = { sequence?: number; occurredAt?: string; startedAt?: string; completedAt?: string; tabId?: string; diagnosticEventIds?: string[]; type?: string; action?: string; outcome?: string; url?: string; durationMs?: number; screenshotAvailable?: boolean; error?: string; diagnosis?: { category: string; confidence: "high" | "medium" | "low"; heuristic: true; evidence: { source: string; id: string; detail: string }[] } };
 type DiagnosticItem = { eventId: string; requestId?: string; occurredAt: string; tabId: string; type: "console" | "pageerror" | "request" | "response" | "requestfailed"; level?: string; message?: string; method?: string; url?: string; status?: number; durationMs?: number; failure?: string };
-type TraceManifest = { sessionId: string; profile: Profile; engine: string; createdAt: string; closedAt: string; traceAvailable: boolean; events: EventItem[]; diagnostics: DiagnosticItem[]; screenshots: { name: string; sizeBytes: number }[] };
+type StructuredDiagnosisSummary = { schemaVersion: 1; operation: { sequence: number; tabId: string; startedAt: string; completedAt: string }; summary: string; failureCategory: string; confidence: "high" | "medium" | "low"; heuristic: true; evidence: { refType: "operation" | "diagnostic"; refId: string; detail: string }[] };
+type TraceManifest = { sessionId: string; profile: Profile; engine: string; createdAt: string; closedAt: string; traceAvailable: boolean; events: EventItem[]; diagnostics: DiagnosticItem[]; diagnosisSummaries?: StructuredDiagnosisSummary[]; screenshots: { name: string; sizeBytes: number }[] };
 type ArchiveItem = { sessionId: string; profile: Profile; closedAt: string; expiresAt: string; eventCount: number; diagnosticCount: number; screenshotCount: number; traceAvailable: boolean };
 const API = "/api/lixh-browser";
 function authorizationReturnTarget(): string | null {
@@ -297,6 +298,7 @@ export default function App() {
                 return textMatch && kindMatch;
               }).map((event, index) => {
                 const relatedDiagnostics = traceManifest.diagnostics.filter(item => event.diagnosticEventIds?.includes(item.eventId));
+                const structuredDiagnosis = (traceManifest.diagnosisSummaries || []).find(item => item.operation.sequence === event.sequence);
                 return <article className="trace-step" key={event.sequence ?? index}>
                 <div className={event.outcome === "success" ? "trace-step-marker ok" : "trace-step-marker"}>{event.sequence ?? index + 1}</div>
                 <div className="trace-step-content">
@@ -306,6 +308,15 @@ export default function App() {
                   {event.diagnosis && <div className="trace-failure-diagnosis">
                     <div><b>可能原因：{({ selector_not_found: "未找到目标元素", selector_ambiguous: "选择器匹配不唯一", element_not_visible: "目标元素不可见", navigation_failed: "导航未成功", network_failed: "请求传输失败", http_response_error: "HTTP 错误响应", page_error: "页面脚本异常", browser_timeout: "浏览器操作超时", unknown: "原因未确定" } as Record<string, string>)[event.diagnosis.category] || event.diagnosis.category}</b><span>{event.diagnosis.confidence === "high" ? "较强证据" : event.diagnosis.confidence === "medium" ? "有限证据" : "证据不足"} · 启发式判断</span></div>
                     {event.diagnosis.evidence.map((item, evidenceIndex) => <small key={item.source + item.id + evidenceIndex}>{item.source === "diagnostic" ? "诊断 " : "操作 "}{item.id}：{item.detail}</small>)}
+                  </div>}
+                  {structuredDiagnosis && <div className="trace-structured-diagnosis">
+                    <div className="trace-structured-heading"><b>结构化诊断摘要</b><span>{structuredDiagnosis.confidence === "high" ? "较强证据" : structuredDiagnosis.confidence === "medium" ? "有限证据" : "证据不足"} · 启发式</span></div>
+                    <p>{structuredDiagnosis.summary}</p>
+                    <div className="trace-structured-category">分类：{({ selector_not_found: "未找到目标元素", selector_ambiguous: "选择器匹配不唯一", element_not_visible: "目标元素不可见", navigation_failed: "导航未成功", network_failed: "请求传输失败", http_response_error: "HTTP 错误响应", page_error: "页面脚本异常", browser_timeout: "浏览器操作超时", unknown: "原因未确定" } as Record<string, string>)[structuredDiagnosis.failureCategory] || structuredDiagnosis.failureCategory}</div>
+                    <div className="trace-structured-evidence"><b>可追溯证据（{structuredDiagnosis.evidence.length}）</b>
+                      {structuredDiagnosis.evidence.map((item, evidenceIndex) => <small key={item.refType + item.refId + evidenceIndex}>{item.refType === "diagnostic" ? "诊断事件" : "操作事件"} · {item.refId}：{item.detail}</small>)}
+                    </div>
+                    <small className="trace-structured-note">该摘要由规则与采集证据生成，不是 AI 根因结论；请结合下方原始事件核对。</small>
                   </div>}
                   {event.screenshotAvailable && <button className="trace-inline-screenshot" onClick={() => setSelectedScreenshot("step-" + event.sequence + ".png")}><img className="trace-screenshot" loading="lazy" src={API + "/sessions/" + traceManifest.sessionId + "/artifacts/step-" + event.sequence + ".png"} alt={"操作步骤 " + event.sequence + " 页面截图"}/><span>放大查看</span></button>}
                 </div>
