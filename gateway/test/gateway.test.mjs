@@ -338,7 +338,7 @@ test("gateway authenticates users, proxies owned sessions and protects Worker to
 
   const discovered = await mcpRpc(2, "tools/list", {});
   const discoveredTools = discovered.payload.result?.tools;
-  assert.equal(discoveredTools?.length, 13);
+  assert.equal(discoveredTools?.length, 14);
   const readTool = discoveredTools.find(tool => tool.name === "lixh_browser_list_sessions");
   assert.ok(readTool?._meta?.securitySchemes?.some(scheme =>
     scheme.type === "oauth2" && scheme.scopes?.includes("browser.sessions.read")));
