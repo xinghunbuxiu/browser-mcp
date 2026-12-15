@@ -1,0 +1,532 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { createServer } from "node:http";
+import { spawn } from "node:child_process";
+import { once } from "node:events";
+import { createHash } from "node:crypto";
+
+async function freePort() {
+  const server = createServer();
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  const port = server.address().port;
+  await new Promise(resolve => server.close(resolve));
+  return port;
+}
+async function waitFor(url, child) {
+  for (let i = 0; i < 80; i++) {
+    if (child.exitCode !== null) throw new Error("gateway exited before health check: " + child.diagnosticOutput);
+    try { const r = await fetch(url); if (r.ok) return; } catch {}
+    await new Promise(resolve => setTimeout(resolve, 100));
+  }
+  throw new Error("gateway health check timed out");
+}
+
+test("gateway authenticates users, proxies owned sessions and protects Worker token", { skip: !process.env.LIXH_BROWSER_DATABASE_URL }, async t => {
+  const workerPort = await freePort();
+  const gatewayPort = await freePort();
+  const workerSessions = new Set();
+  let workerSessionSequence = 0;
+  const worker = createServer(async (req, res) => {
+    assert.equal(req.headers.authorization, "Bearer worker-secret");
+    const url = new URL(req.url, "http://worker");
+    res.setHeader("content-type", "application/json");
+    if (req.method === "GET" && url.pathname === "/v1/sessions") {
+      res.end(JSON.stringify({ sessions: [...workerSessions].map(sessionId => ({ sessionId })) }));
+      return;
+    }
+    if (req.method === "POST" && url.pathname === "/v1/sessions") {
+      const body = await new Promise(resolve => { let s = ""; req.on("data", c => s += c); req.on("end", () => resolve(JSON.parse(s))); });
+      const sessionId = "123e4567-e89b-42d3-a456-" + String(426614174000 + workerSessionSequence++).padStart(12, "0");
+      workerSessions.add(sessionId);
+      res.writeHead(201).end(JSON.stringify({ session: { sessionId, profile: body.profile, createdAt: "2026-01-01T00:00:00.000Z" } }));
+      return;
+    }
+    if (url.pathname.endsWith("/tabs") && req.method === "GET") { res.end(JSON.stringify({ tabs: [{ tabId: "223e4567-e89b-42d3-a456-426614174000", url: "https://example.com/", title: "Example", active: true }] })); return; }
+    if (url.pathname.endsWith("/tabs") && req.method === "POST") { res.writeHead(201).end(JSON.stringify({ tab: { tabId: "323e4567-e89b-42d3-a456-426614174000", url: "about:blank", title: "", active: true } })); return; }
+    if (url.pathname.endsWith("/tabs/423e4567-e89b-42d3-a456-426614174000/activate")) { res.writeHead(404).end(JSON.stringify({ error: "tab not found" })); return; }
+    if (url.pathname.includes("/tabs/") && url.pathname.endsWith("/activate")) { res.end(JSON.stringify({ tabs: [] })); return; }
+    if (url.pathname.includes("/tabs/") && url.pathname.endsWith("/close")) { res.end(JSON.stringify({ tabs: [] })); return; }
+    if (url.pathname.endsWith("/events")) { res.end(JSON.stringify({ events: [] })); return; }
+    if (url.pathname.endsWith("/screenshot")) { res.setHeader("content-type", "image/jpeg"); res.end(Buffer.from([0xff, 0xd8, 0xff, 0xd9])); return; }
+    if (url.pathname.endsWith("/close")) { workerSessions.delete(url.pathname.split("/")[3]); res.end(JSON.stringify({ closed: true })); return; }
+    res.end(JSON.stringify({ event: { outcome: "success" } }));
+  });
+  worker.listen(workerPort, "127.0.0.1");
+  await once(worker, "listening");
+  const launchGateway = () => {
+    const child = spawn(process.execPath, ["src/index.mjs"], {
+      cwd: new URL("..", import.meta.url),
+      env: { ...process.env, LIXH_BROWSER_GATEWAY_PORT: String(gatewayPort), LIXH_BROWSER_WORKER_URL: `http://127.0.0.1:${workerPort}`, LIXH_BROWSER_WORKER_TOKEN: "worker-secret", LIXH_BROWSER_BOOTSTRAP_USERNAME: "admin", LIXH_BROWSER_BOOTSTRAP_PASSWORD: "admin-password-strong", LIXH_BROWSER_RESOURCE_AUDIENCE: "https://resource.example/mcp", LIXH_BROWSER_OAUTH_ISSUER: "https://resource.example", LIXH_BROWSER_OAUTH_CIMD_ALLOWED_HOSTS: "chatgpt.com" },
+      stdio: ["ignore", "pipe", "pipe"]
+    });
+    child.diagnosticOutput = "";
+    child.stdout.on("data", chunk => { child.diagnosticOutput += chunk.toString(); });
+    child.stderr.on("data", chunk => { child.diagnosticOutput += chunk.toString(); });
+    return child;
+  };
+  let gateway = launchGateway();
+  let mcp;
+  t.after(async () => {
+    if (mcp && mcp.exitCode === null) {
+      mcp.kill("SIGTERM");
+      await once(mcp, "exit");
+    }
+    if (gateway.exitCode === null) {
+      gateway.kill("SIGTERM");
+      await once(gateway, "exit");
+    }
+    worker.close();
+  });
+  const base = `http://127.0.0.1:${gatewayPort}`;
+  await waitFor(base + "/health", gateway);
+  const health = await fetch(base + "/health");
+  assert.equal((await health.json()).service, "lixh-browser-gateway");
+  const serverMetadataResponse = await fetch(base + "/.well-known/oauth-authorization-server");
+  assert.equal(serverMetadataResponse.status, 200);
+  const serverMetadata = await serverMetadataResponse.json();
+  assert.equal(serverMetadata.issuer, "https://resource.example");
+  assert.equal(serverMetadata.authorization_endpoint, "https://resource.example/oauth/authorize");
+  assert.deepEqual(serverMetadata.code_challenge_methods_supported, ["S256"]);
+  assert.equal(serverMetadata.authorization_response_iss_parameter_supported, false);
+  assert.equal(serverMetadata.client_id_metadata_document_supported, true);
+  assert.deepEqual(serverMetadata.grant_types_supported, ["authorization_code", "refresh_token"]);
+  assert.ok(serverMetadata.scopes_supported.includes("offline_access"));
+  const resourceMetadataResponse = await fetch(base + "/.well-known/oauth-protected-resource/mcp");
+  assert.equal(resourceMetadataResponse.status, 200);
+  const resourceMetadata = await resourceMetadataResponse.json();
+  assert.equal(resourceMetadata.resource, "https://resource.example/mcp");
+  assert.deepEqual(resourceMetadata.authorization_servers, ["https://resource.example"]);
+  const origin = base;
+  const authorizationRequest = "/oauth/authorize?client_id=lixh_test_client&response_type=code";
+  const unauthenticatedAuthorization = await fetch(base + authorizationRequest, { redirect: "manual" });
+  assert.equal(unauthenticatedAuthorization.status, 302);
+  const loginRedirect = new URL(unauthenticatedAuthorization.headers.get("location"), base);
+  assert.equal(loginRedirect.pathname, "/");
+  assert.equal(loginRedirect.searchParams.get("return_to"), authorizationRequest);
+  assert.equal(unauthenticatedAuthorization.headers.get("cache-control"), "no-store");
+  const wrongSchemeLogin = await fetch(base + "/api/auth/login", { method: "POST", headers: { origin: base.replace("http://", "https://"), "content-type": "application/json" }, body: JSON.stringify({ password: "admin-password-strong" }) });
+  assert.equal(wrongSchemeLogin.status, 403, "same host with a different origin scheme must be rejected");
+  const unauth = await fetch(base + "/api/lixh-browser/sessions");
+  assert.equal(unauth.status, 401);
+  const badLogin = await fetch(base + "/api/auth/login", { method: "POST", headers: { origin, "content-type": "application/json" }, body: JSON.stringify({ password: "wrong" }) });
+  assert.equal(badLogin.status, 401);
+  const login = await fetch(base + "/api/auth/login", { method: "POST", headers: { origin, "content-type": "application/json" }, body: JSON.stringify({ password: "admin-password-strong" }) });
+  assert.equal(login.status, 200);
+  assert.match(login.headers.get("set-cookie"), /^lixh_browser_console=/);
+  assert.match(login.headers.get("set-cookie"), /SameSite=Lax/);
+  const cookie = login.headers.get("set-cookie").split(";")[0];
+  const headers = { cookie, origin, "content-type": "application/json" };
+  const registeredClient = await fetch(base + "/api/admin/oauth-clients", {
+    method: "POST", headers,
+    body: JSON.stringify({
+      clientName: "Integration MCP Client",
+      clientType: "public",
+      redirectUris: ["https://client.example/callback"],
+      allowedScopes: ["offline_access", "browser.sessions.read", "browser.sessions.create", "browser.sessions.control"],
+      allowedResources: ["https://resource.example/mcp"]
+    })
+  });
+  assert.equal(registeredClient.status, 201);
+  const oauthClient = (await registeredClient.json()).client;
+  const confidentialRegistration = await fetch(base + "/api/admin/oauth-clients", {
+    method: "POST", headers,
+    body: JSON.stringify({
+      clientName: "Confidential Integration Client",
+      clientType: "confidential",
+      redirectUris: ["https://confidential.example/callback"],
+      allowedScopes: ["browser.sessions.read"],
+      allowedResources: ["https://resource.example/mcp"]
+    })
+  });
+  assert.equal(confidentialRegistration.status, 201);
+  const confidentialCredentials = await confidentialRegistration.json();
+  assert.ok(confidentialCredentials.clientSecret);
+  const basicAuthorization = secret => "Basic " + Buffer.from(
+    encodeURIComponent(confidentialCredentials.client.id) + ":" + encodeURIComponent(secret)
+  ).toString("base64");
+  const invalidSecretResponse = await fetch(base + "/oauth/token", {
+    method: "POST",
+    headers: { authorization: basicAuthorization("incorrect-secret"), "content-type": "application/x-www-form-urlencoded" },
+    body: new URLSearchParams({ grant_type: "unsupported_grant" })
+  });
+  assert.equal(invalidSecretResponse.status, 401);
+  const validSecretResponse = await fetch(base + "/oauth/token", {
+    method: "POST",
+    headers: { authorization: basicAuthorization(confidentialCredentials.clientSecret), "content-type": "application/x-www-form-urlencoded" },
+    body: new URLSearchParams({ grant_type: "unsupported_grant" })
+  });
+  assert.equal(validSecretResponse.status, 400);
+  assert.equal((await validSecretResponse.json()).error, "unsupported_grant_type");
+  const codeVerifier = "v".repeat(43);
+  const codeChallenge = createHash("sha256").update(codeVerifier).digest("base64url");
+  const oauthParams = new URLSearchParams({
+    response_type: "code",
+    client_id: oauthClient.id,
+    redirect_uri: "https://client.example/callback",
+    scope: "offline_access browser.sessions.read browser.sessions.create browser.sessions.control",
+    state: "integration-state-value-123456",
+    code_challenge: codeChallenge,
+    code_challenge_method: "S256",
+    resource: "https://resource.example/mcp"
+  });
+  const authorizationPage = await fetch(base + "/oauth/authorize?" + oauthParams, { headers: { cookie } });
+  assert.equal(authorizationPage.status, 200);
+  assert.match(authorizationPage.headers.get("content-security-policy"), /default-src 'none'/);
+  const authorizationHtml = await authorizationPage.text();
+  assert.match(authorizationHtml, /Approve/);
+  const pendingRequestId = authorizationHtml.match(/name="request_id" value="([^"]+)"/)?.[1];
+  assert.ok(pendingRequestId, "authorization form must carry an opaque pending request id");
+  const tamperedConsent = await fetch(base + "/oauth/authorize/consent", {
+    method: "POST",
+    headers: { cookie, origin, "content-type": "application/x-www-form-urlencoded" },
+    body: new URLSearchParams({ request_id: "tampered-request", decision: "approve" })
+  });
+  assert.equal(tamperedConsent.status, 400);
+  const consentBody = new URLSearchParams({ request_id: pendingRequestId, decision: "approve" });
+  let consent;
+  try {
+    consent = await fetch(base + "/oauth/authorize/consent", {
+      method: "POST",
+      headers: { cookie, origin, "content-type": "application/x-www-form-urlencoded" },
+      body: consentBody,
+      redirect: "manual"
+    });
+  } catch (error) {
+    throw new Error(`Consent request transport failed: ${error.message}\\n${gateway.diagnosticOutput}`);
+  }
+  assert.equal(consent.status, 302, await consent.clone().text());
+  const callback = new URL(consent.headers.get("location"));
+  assert.equal(callback.origin + callback.pathname, "https://client.example/callback");
+  assert.equal(callback.searchParams.get("state"), "integration-state-value-123456");
+  const authorizationCode = callback.searchParams.get("code");
+  assert.ok(authorizationCode, "approved consent must issue a one-time authorization code");
+  const consentReplay = await fetch(base + "/oauth/authorize/consent", {
+    method: "POST",
+    headers: { cookie, origin, "content-type": "application/x-www-form-urlencoded" },
+    body: new URLSearchParams({ request_id: pendingRequestId, decision: "approve" })
+  });
+  assert.equal(consentReplay.status, 400, "a pending authorization request must be consumed exactly once");
+  const deniedPage = await fetch(base + "/oauth/authorize?" + oauthParams, { headers: { cookie } });
+  const deniedHtml = await deniedPage.text();
+  const deniedRequestId = deniedHtml.match(/name="request_id" value="([^"]+)"/)?.[1];
+  assert.ok(deniedRequestId);
+  const deniedConsent = await fetch(base + "/oauth/authorize/consent", {
+    method: "POST",
+    headers: { cookie, origin, "content-type": "application/x-www-form-urlencoded" },
+    body: new URLSearchParams({ request_id: deniedRequestId, decision: "deny" }),
+    redirect: "manual"
+  });
+  assert.equal(deniedConsent.status, 302);
+  const deniedCallback = new URL(deniedConsent.headers.get("location"));
+  assert.equal(deniedCallback.searchParams.get("error"), "access_denied");
+  assert.equal(deniedCallback.searchParams.has("code"), false);
+  const tokenEndpoint = base + "/oauth/token";
+  const exchange = async form => fetch(tokenEndpoint, {
+    method: "POST",
+    headers: { "content-type": "application/x-www-form-urlencoded" },
+    body: new URLSearchParams(form)
+  });
+  const wrongAudience = await exchange({
+    grant_type: "authorization_code", client_id: oauthClient.id, code: authorizationCode,
+    redirect_uri: "https://client.example/callback", code_verifier: codeVerifier,
+    resource: "https://wrong-resource.example/mcp"
+  });
+  assert.equal(wrongAudience.status, 400);
+  assert.equal((await wrongAudience.json()).error, "invalid_grant");
+  const wrongVerifier = await exchange({
+    grant_type: "authorization_code", client_id: oauthClient.id, code: authorizationCode,
+    redirect_uri: "https://client.example/callback", code_verifier: "x".repeat(43),
+    resource: "https://resource.example/mcp"
+  });
+  assert.equal(wrongVerifier.status, 400);
+  assert.equal((await wrongVerifier.json()).error, "invalid_grant");
+  const exchanged = await exchange({
+    grant_type: "authorization_code", client_id: oauthClient.id, code: authorizationCode,
+    redirect_uri: "https://client.example/callback", code_verifier: codeVerifier,
+    resource: "https://resource.example/mcp"
+  });
+  assert.equal(exchanged.status, 200);
+  const initialTokens = await exchanged.json();
+  assert.equal(initialTokens.token_type, "Bearer");
+  assert.equal(initialTokens.expires_in, 900);
+  assert.equal(initialTokens.resource, "https://resource.example/mcp");
+  const oauthHeaders = { authorization: "Bearer " + initialTokens.access_token };
+  const tokenValidation = await fetch(base + "/api/oauth/validate", { headers: oauthHeaders });
+  assert.equal(tokenValidation.status, 200);
+  const tokenValidationBody = await tokenValidation.json();
+  assert.equal(tokenValidationBody.active, true);
+  assert.equal(tokenValidationBody.resource, "https://resource.example/mcp");
+  assert.ok(tokenValidationBody.scopes.includes("browser.sessions.read"));
+  const oauthSessionList = await fetch(base + "/api/lixh-browser/sessions", { headers: oauthHeaders });
+  assert.equal(oauthSessionList.status, 200, "a valid audience-bound token with read scope must authorize Gateway APIs");
+
+  assert.deepEqual((await oauthSessionList.json()).sessions, []);
+
+  const mcpPort = await freePort();
+  mcp = spawn(process.execPath, ["src/index.mjs"], {
+    cwd: new URL("../../mcp", import.meta.url),
+    env: {
+      ...process.env,
+      LIXH_BROWSER_MCP_GATEWAY_URL: base,
+      LIXH_BROWSER_MCP_RESOURCE_URI: "https://resource.example/mcp",
+      LIXH_BROWSER_MCP_OAUTH_ISSUER: "https://resource.example",
+      LIXH_BROWSER_MCP_HOST: "127.0.0.1",
+      LIXH_BROWSER_MCP_PORT: String(mcpPort)
+    },
+    stdio: ["ignore", "pipe", "pipe"]
+  });
+  mcp.diagnosticOutput = "";
+  mcp.stdout.on("data", chunk => { mcp.diagnosticOutput += chunk.toString(); });
+  mcp.stderr.on("data", chunk => { mcp.diagnosticOutput += chunk.toString(); });
+  const mcpEndpoint = "http://127.0.0.1:" + mcpPort + "/mcp";
+  await waitFor("http://127.0.0.1:" + mcpPort + "/health", mcp);
+
+  let mcpSessionId;
+  const mcpRpc = async (id, method, params, accessToken) => {
+    const mcpHeaders = {
+      "content-type": "application/json",
+      accept: "application/json, text/event-stream"
+    };
+    if (method !== "initialize") mcpHeaders["MCP-Protocol-Version"] = "2025-11-25";
+    if (mcpSessionId) mcpHeaders["Mcp-Session-Id"] = mcpSessionId;
+    if (accessToken) mcpHeaders.authorization = "Bearer " + accessToken;
+    const response = await fetch(mcpEndpoint, {
+      method: "POST",
+      headers: mcpHeaders,
+      body: JSON.stringify({ jsonrpc: "2.0", id, method, params })
+    });
+    assert.equal(response.ok, true, "MCP " + method + " HTTP response failed: " + response.status);
+    const contentType = response.headers.get("content-type") || "";
+    let payload;
+    if (contentType.includes("text/event-stream")) {
+      const eventStream = await response.text();
+      const dataLine = eventStream.split(/\r?\n/).find(line => line.startsWith("data:"));
+      assert.ok(dataLine, "MCP " + method + " returned an empty event stream");
+      payload = JSON.parse(dataLine.slice(5).trim());
+    } else {
+      payload = await response.json();
+    }
+    assert.equal(payload.error, undefined, "MCP " + method + " JSON-RPC error: " + JSON.stringify(payload.error));
+    return { response, payload };
+  };
+
+  const mcpInitialized = await mcpRpc(1, "initialize", {
+    protocolVersion: "2025-11-25",
+    capabilities: {},
+    clientInfo: { name: "lixh-gateway-integration", version: "1.0.0" }
+  });
+  assert.ok(mcpInitialized.payload.result?.serverInfo);
+  mcpSessionId = mcpInitialized.response.headers.get("mcp-session-id");
+  const initializedNotification = await fetch(mcpEndpoint, {
+    method: "POST",
+    headers: {
+      "content-type": "application/json",
+      accept: "application/json, text/event-stream",
+      "MCP-Protocol-Version": "2025-11-25",
+      ...(mcpSessionId ? { "Mcp-Session-Id": mcpSessionId } : {})
+    },
+    body: JSON.stringify({ jsonrpc: "2.0", method: "notifications/initialized" })
+  });
+  assert.equal(initializedNotification.ok, true);
+
+  const discovered = await mcpRpc(2, "tools/list", {});
+  const discoveredTools = discovered.payload.result?.tools;
+  assert.equal(discoveredTools?.length, 13);
+  const readTool = discoveredTools.find(tool => tool.name === "lixh_browser_list_sessions");
+  assert.ok(readTool?._meta?.securitySchemes?.some(scheme =>
+    scheme.type === "oauth2" && scheme.scopes?.includes("browser.sessions.read")));
+
+  const unauthenticatedToolCall = await mcpRpc(3, "tools/call", {
+    name: "lixh_browser_list_sessions",
+    arguments: {}
+  });
+  assert.equal(unauthenticatedToolCall.payload.result?.isError, true);
+  assert.match(unauthenticatedToolCall.payload.result._meta["mcp/www_authenticate"][0], /error="invalid_token"/);
+
+  const createdSessionCall = await mcpRpc(4, "tools/call", {
+    name: "lixh_browser_create_session",
+    arguments: { profile: "android" }
+  }, initialTokens.access_token);
+  assert.equal(createdSessionCall.payload.result?.isError, undefined);
+  const createdSessionData = JSON.parse(createdSessionCall.payload.result.content[0].text);
+  assert.equal(createdSessionData.session.profile, "android");
+  const createdSessionId = createdSessionData.session.sessionId;
+
+  const ownedSessionsCall = await mcpRpc(5, "tools/call", {
+    name: "lixh_browser_list_sessions",
+    arguments: {}
+  }, initialTokens.access_token);
+  const ownedSessions = JSON.parse(ownedSessionsCall.payload.result.content[0].text);
+  assert.ok(ownedSessions.sessions.some(session => session.sessionId === createdSessionId),
+    "MCP must expose only the OAuth user's Gateway-owned browser sessions");
+
+  const invalidTokenCall = await mcpRpc(6, "tools/call", {
+    name: "lixh_browser_list_sessions",
+    arguments: {}
+  }, "A".repeat(43));
+  assert.equal(invalidTokenCall.payload.result?.isError, true);
+  const invalidTokenChallenge = invalidTokenCall.payload.result._meta["mcp/www_authenticate"][0];
+  assert.match(invalidTokenChallenge, /scope="browser.sessions.read"/);
+  assert.match(invalidTokenChallenge, /error="invalid_token"/);
+  const codeReplay = await exchange({
+    grant_type: "authorization_code", client_id: oauthClient.id, code: authorizationCode,
+    redirect_uri: "https://client.example/callback", code_verifier: codeVerifier,
+    resource: "https://resource.example/mcp"
+  });
+  assert.equal(codeReplay.status, 400);
+  assert.equal((await codeReplay.json()).error, "invalid_grant");
+  const refreshed = await exchange({
+    grant_type: "refresh_token", client_id: oauthClient.id,
+    refresh_token: initialTokens.refresh_token, resource: "https://resource.example/mcp"
+  });
+  assert.equal(refreshed.status, 200);
+  const rotatedTokens = await refreshed.json();
+  const rotatedHeaders = { authorization: "Bearer " + rotatedTokens.access_token };
+  assert.notEqual(rotatedTokens.refresh_token, initialTokens.refresh_token);
+  const revokedAccess = await fetch(base + "/oauth/revoke", {
+    method: "POST",
+    headers: { "content-type": "application/x-www-form-urlencoded" },
+    body: new URLSearchParams({ client_id: oauthClient.id, token: initialTokens.access_token })
+  });
+  assert.equal(revokedAccess.status, 200);
+  const revokedTokenValidation = await fetch(base + "/api/oauth/validate", { headers: oauthHeaders });
+  assert.equal(revokedTokenValidation.status, 401, "revoked bearer tokens must fail pre-protocol validation");
+
+  const created = await fetch(base + "/api/lixh-browser/sessions", { method: "POST", headers, body: JSON.stringify({ profile: "android" }) });
+  assert.equal(created.status, 201);
+  const consoleCreatedSession = (await created.json()).session;
+  assert.equal(consoleCreatedSession.profile, "android");
+  const consoleSessionId = consoleCreatedSession.sessionId;
+  const oauthOwnedSessions = await fetch(base + "/api/lixh-browser/sessions", { headers: rotatedHeaders });
+  const oauthOwnedSessionData = (await oauthOwnedSessions.json()).sessions;
+  assert.equal(oauthOwnedSessionData.length, 2, "OAuth and Console-created sessions must share the same durable user ownership");
+  assert.ok(oauthOwnedSessionData.some(session => session.sessionId === consoleSessionId));
+  const oauthControlAction = await fetch(base + "/api/lixh-browser/sessions/" + consoleSessionId + "/actions", {
+    method: "POST", headers: { ...rotatedHeaders, "content-type": "application/json" },
+    body: JSON.stringify({ action: "click", selector: "#button" })
+  });
+  assert.equal(oauthControlAction.status, 200, "server-to-server bearer requests must not require a browser Origin header");
+  const missingCloseScope = await fetch(base + "/api/lixh-browser/sessions/" + consoleSessionId + "/close", {
+    method: "POST", headers: rotatedHeaders
+  });
+  assert.equal(missingCloseScope.status, 403);
+  assert.equal((await missingCloseScope.json()).error, "insufficient_scope");
+  const consoleSessionClosed = await fetch(base + "/api/lixh-browser/sessions/" + consoleSessionId + "/close", {
+    method: "POST", headers
+  });
+  assert.equal(consoleSessionClosed.status, 200, "the Console owner must be able to close its own MCP-adjacent session");
+  const refreshReplay = await exchange({
+    grant_type: "refresh_token", client_id: oauthClient.id,
+    refresh_token: initialTokens.refresh_token, resource: "https://resource.example/mcp"
+  });
+  assert.equal(refreshReplay.status, 400);
+  assert.equal((await refreshReplay.json()).error, "invalid_grant");
+  const revokedFamily = await exchange({
+    grant_type: "refresh_token", client_id: oauthClient.id,
+    refresh_token: rotatedTokens.refresh_token, resource: "https://resource.example/mcp"
+  });
+  assert.equal(revokedFamily.status, 400);
+  assert.equal((await revokedFamily.json()).error, "invalid_grant");
+  const revokedBearer = await fetch(base + "/api/lixh-browser/sessions", { headers: rotatedHeaders });
+  assert.equal(revokedBearer.status, 401, "revoked Access Tokens must no longer authorize Gateway browser APIs");
+
+  const createdUser = await fetch(base + "/api/admin/users", {
+    method: "POST", headers,
+    body: JSON.stringify({ username: "bob", password: "bob-password-strong" })
+  });
+  assert.equal(createdUser.status, 201);
+  const bob = (await createdUser.json()).user;
+  assert.equal(bob.role, "user");
+  const bobLogin = await fetch(base + "/api/auth/login", {
+    method: "POST",
+    headers: { origin, "content-type": "application/json" },
+    body: JSON.stringify({ username: "bob", password: "bob-password-strong" })
+  });
+  assert.equal(bobLogin.status, 200);
+  const bobCookie = bobLogin.headers.get("set-cookie").split(";")[0];
+  const bobHeaders = { cookie: bobCookie, origin, "content-type": "application/json" };
+  const bobSessions = await fetch(base + "/api/lixh-browser/sessions", { headers: bobHeaders });
+  assert.equal((await bobSessions.json()).sessions.length, 0, "a new user must not see another user's browser sessions");
+  const bobCrossUserSession = await fetch(base + "/api/lixh-browser/sessions/123e4567-e89b-42d3-a456-426614174000/events", { headers: bobHeaders });
+  assert.equal(bobCrossUserSession.status, 404, "cross-user session access must be indistinguishable from a missing session");
+  const bobAdminList = await fetch(base + "/api/admin/users", { headers: bobHeaders });
+  assert.equal(bobAdminList.status, 403, "ordinary users must not access administrator APIs");
+  const disableBob = await fetch(base + "/api/admin/users/" + bob.id + "/status", {
+    method: "PATCH", headers, body: JSON.stringify({ status: "disabled" })
+  });
+  assert.equal(disableBob.status, 200);
+  const disabledBobIdentity = await fetch(base + "/api/auth/me", { headers: { cookie: bobCookie } });
+  assert.equal((await disabledBobIdentity.json()).authenticated, false, "disabling a user must immediately invalidate their login session");
+  const reenableBob = await fetch(base + "/api/admin/users/" + bob.id + "/status", {
+    method: "PATCH", headers, body: JSON.stringify({ status: "active" })
+  });
+  assert.equal(reenableBob.status, 200);
+  const oldBobSessionAfterReenable = await fetch(base + "/api/auth/me", { headers: { cookie: bobCookie } });
+  assert.equal((await oldBobSessionAfterReenable.json()).authenticated, false, "reactivating a user must not revive previously revoked login sessions");
+  const screenshot = await fetch(base + "/api/lixh-browser/sessions/123e4567-e89b-42d3-a456-426614174000/screenshot", { headers });
+  assert.equal(screenshot.status, 200);
+  assert.equal(screenshot.headers.get("content-type"), "image/jpeg");
+  const throttledScreenshot = await fetch(base + "/api/lixh-browser/sessions/123e4567-e89b-42d3-a456-426614174000/screenshot", { headers });
+  assert.equal(throttledScreenshot.status, 429);
+  const tabsUrl = base + "/api/lixh-browser/sessions/123e4567-e89b-42d3-a456-426614174000/tabs";
+  const tabs = await fetch(tabsUrl, { headers });
+  assert.equal(tabs.status, 200);
+  assert.equal((await tabs.json()).tabs[0].active, true);
+  const newTab = await fetch(tabsUrl, { method: "POST", headers });
+  assert.equal(newTab.status, 201);
+  const tabId = "223e4567-e89b-42d3-a456-426614174000";
+  const activated = await fetch(tabsUrl + "/" + tabId + "/activate", { method: "POST", headers });
+  assert.equal(activated.status, 200);
+  const missingTab = await fetch(tabsUrl + "/423e4567-e89b-42d3-a456-426614174000/activate", { method: "POST", headers });
+  assert.equal(missingTab.status, 404);
+  const ownershipAfterMissingTab = await fetch(base + "/api/lixh-browser/sessions", { headers });
+  assert.equal((await ownershipAfterMissingTab.json()).sessions.length, 1, "a missing tab must not revoke the remaining owned browser session");
+  const tabClosed = await fetch(tabsUrl + "/" + tabId + "/close", { method: "POST", headers });
+  assert.equal(tabClosed.status, 200);
+  const missingTabs = await fetch(base + "/api/lixh-browser/sessions/423e4567-e89b-42d3-a456-426614174000/tabs", { headers });
+  assert.equal(missingTabs.status, 404);
+  const events = await fetch(base + "/api/lixh-browser/sessions/123e4567-e89b-42d3-a456-426614174000/events", { headers });
+  assert.equal(events.status, 200);
+  const closed = await fetch(base + "/api/lixh-browser/sessions/123e4567-e89b-42d3-a456-426614174000/close", { method: "POST", headers });
+  assert.equal(closed.status, 200);
+  assert.equal(workerSessions.size, 0);
+  const recreated = await fetch(base + "/api/lixh-browser/sessions", { method: "POST", headers, body: JSON.stringify({ profile: "android" }) });
+  assert.equal(recreated.status, 201);
+  const beforeWorkerRestart = await fetch(base + "/api/lixh-browser/sessions", { headers });
+  assert.equal((await beforeWorkerRestart.json()).sessions.length, 1);
+
+  gateway.kill("SIGTERM");
+  await once(gateway, "exit");
+  gateway = launchGateway();
+  await waitFor(base + "/health", gateway);
+  const restoredIdentity = await fetch(base + "/api/auth/me", { headers: { cookie } });
+  assert.equal(restoredIdentity.status, 200, "login session must survive Gateway restart");
+  assert.equal((await restoredIdentity.json()).user.username, "admin");
+  const restoredOwnership = await fetch(base + "/api/lixh-browser/sessions", { headers });
+  assert.equal((await restoredOwnership.json()).sessions.length, 1, "browser session ownership must survive Gateway restart");
+
+  workerSessions.clear(); // Simulate a Worker restart losing its in-memory sessions.
+  const afterWorkerRestart = await fetch(base + "/api/lixh-browser/sessions", { headers });
+  assert.equal(afterWorkerRestart.status, 200);
+  assert.deepEqual((await afterWorkerRestart.json()).sessions, [], "stale Gateway ownership must be pruned after Worker restart");
+  const logout = await fetch(base + "/api/auth/logout", { method: "POST", headers });
+  assert.equal(logout.status, 200);
+  const afterLogout = await fetch(base + "/api/lixh-browser/sessions", { headers: { cookie } });
+  assert.equal(afterLogout.status, 401);
+
+  for (let i = 0; i < 8; i++) {
+    const attempt = await fetch(base + "/api/auth/login", {
+      method: "POST",
+      headers: { origin, "content-type": "application/json" },
+      body: JSON.stringify({ password: "wrong" })
+    });
+    assert.equal(attempt.status, 401, `failed login attempt ${i + 1} should be counted`);
+  }
+  const lockedOut = await fetch(base + "/api/auth/login", {
+    method: "POST",
+    headers: { origin, "content-type": "application/json" },
+    body: JSON.stringify({ password: "admin-password-strong" })
+  });
+  assert.equal(lockedOut.status, 429, "the ninth attempt must be rate limited");
+});

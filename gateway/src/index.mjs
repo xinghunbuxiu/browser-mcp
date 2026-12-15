@@ -1,0 +1,628 @@
+import { createServer } from "node:http";
+import { createDatabase } from "./database.mjs";
+import { createAuthStore, authSessionLifetimeSeconds } from "./auth-store.mjs";
+import { createOAuthClientStore } from "./oauth-client-store.mjs";
+import { createOAuthAuthorizationStore } from "./oauth-authorization-store.mjs";
+import { createOAuthTokenStore } from "./oauth-token-store.mjs";
+import { oauthScope, oauthScopes } from "./oauth-scopes.mjs";
+import { createCimdClientResolver } from "./oauth-client-metadata.mjs";
+
+const host = process.env.LIXH_BROWSER_GATEWAY_HOST ?? "127.0.0.1";
+const port = Number(process.env.LIXH_BROWSER_GATEWAY_PORT ?? 4319);
+const workerUrl = (process.env.LIXH_BROWSER_WORKER_URL ?? "http://127.0.0.1:4318").replace(/\/$/, "");
+const workerToken = process.env.LIXH_BROWSER_WORKER_TOKEN ?? "";
+const database = createDatabase(process.env.LIXH_BROWSER_DATABASE_URL);
+const bootstrapUsername = process.env.LIXH_BROWSER_BOOTSTRAP_USERNAME ?? "admin";
+const bootstrapPassword = process.env.LIXH_BROWSER_BOOTSTRAP_PASSWORD;
+const secureCookie = process.env.LIXH_BROWSER_COOKIE_SECURE === "true";
+const resourceAudience = process.env.LIXH_BROWSER_RESOURCE_AUDIENCE ?? "";
+const oauthIssuer = process.env.LIXH_BROWSER_OAUTH_ISSUER ?? "";
+const cookieName = "lixh_browser_console";
+const loginAttemptTtlMs = 10 * 60 * 1000;
+const maxTrackedLoginIps = 10_000;
+const maxBodyBytes = 8 * 1024;
+const screenshotLastCapture = new Map();
+const loginAttempts = new Map();
+const authStore = createAuthStore(database.pool);
+const oauthClientStore = createOAuthClientStore(database.pool);
+const oauthAuthorizationStore = createOAuthAuthorizationStore(database.pool);
+const oauthTokenStore = createOAuthTokenStore(database.pool);
+const cimdAllowedHosts = (process.env.LIXH_BROWSER_OAUTH_CIMD_ALLOWED_HOSTS ?? "").split(",").map(value => value.trim()).filter(Boolean);
+const cimdClientResolver = createCimdClientResolver({ allowedHosts: cimdAllowedHosts });
+
+function json(res, status, body, headers = {}) {
+  res.writeHead(status, { "content-type": "application/json; charset=utf-8", "cache-control": "no-store", "x-content-type-options": "nosniff", "referrer-policy": "no-referrer", ...headers });
+  res.end(JSON.stringify(body));
+}
+function cookieHeader(value, maxAge) {
+  return `${cookieName}=${value}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${maxAge}${secureCookie ? "; Secure" : ""}`;
+}
+function cookieToken(req) {
+  return req.headers.cookie?.split(";").map(value => value.trim())
+    .find(value => value.startsWith(cookieName + "="))
+    ?.slice(cookieName.length + 1) ?? null;
+}
+function canonicalOAuthIssuer() {
+  try {
+    const value = new URL(oauthIssuer);
+    const loopback = ["localhost", "127.0.0.1", "[::1]"].includes(value.hostname);
+    if ((value.protocol !== "https:" && !(value.protocol === "http:" && loopback))
+        || value.username || value.password || value.pathname !== "/" || value.search || value.hash) return null;
+    return value.origin;
+  } catch { return null; }
+}
+function protectedResourceMetadataPath() {
+  try {
+    const resourcePath = new URL(resourceAudience).pathname;
+    return "/.well-known/oauth-protected-resource" + (resourcePath === "/" ? "" : resourcePath);
+  } catch { return null; }
+}
+function requiredBrowserScope(method, pathname) {
+  if (pathname === "/api/lixh-browser/sessions") {
+    if (method === "GET") return oauthScope.sessionsRead;
+    if (method === "POST") return oauthScope.sessionsCreate;
+    return null;
+  }
+  if (method === "GET" && /^\/api\/lixh-browser\/sessions\/[0-9a-f-]{36}\/screenshot$/i.test(pathname)) {
+    return oauthScope.sessionsRead;
+  }
+  if (method === "GET" && /^\/api\/lixh-browser\/sessions\/[0-9a-f-]{36}\/tabs$/i.test(pathname)) {
+    return oauthScope.sessionsRead;
+  }
+  if (method === "POST" && /^\/api\/lixh-browser\/sessions\/[0-9a-f-]{36}\/tabs(?:\/[0-9a-f-]{36}\/(?:activate|close))?$/i.test(pathname)) {
+    return oauthScope.sessionsControl;
+  }
+  const session = sessionIdFrom(pathname);
+  if (!session) return null;
+  if (session.suffix === "close" && method === "POST") return oauthScope.sessionsClose;
+  if (session.suffix === "events" && method === "GET") return oauthScope.sessionsRead;
+  if (["actions", "back", "forward", ""].includes(session.suffix) && method === "POST") {
+    return oauthScope.sessionsControl;
+  }
+  return null;
+}
+async function userSession(req, pathname, method) {
+  const cookie = cookieToken(req);
+  if (cookie) {
+    const sessionUser = await authStore.findSession(cookie);
+    if (sessionUser) return sessionUser;
+  }
+  const authorization = req.headers.authorization ?? "";
+  if (!/^Bearer /i.test(authorization) || !resourceAudience) return null;
+  const requiredScope = requiredBrowserScope(method, pathname);
+  if (!requiredScope) return null;
+  const principal = await oauthTokenStore.authenticateAccessToken({
+    token: authorization.slice(7), resource: resourceAudience
+  });
+  if (!principal) return null;
+  if (!principal.scopes.includes(requiredScope)) {
+    return { id: principal.userId, role: "user", authError: "insufficient_scope", requiredScope };
+  }
+  return { id: principal.userId, role: "user", authType: "oauth" };
+}
+function sameOrigin(req) {
+  const origin = req.headers.origin;
+  if (!origin || !req.headers.host) return false;
+  try {
+    const parsed = new URL(origin);
+    const expectedProtocol = secureCookie ? "https:" : "http:";
+    return parsed.protocol === expectedProtocol && parsed.host === req.headers.host;
+  } catch { return false; }
+}
+function basicClientCredentials(req) {
+  const authorization = req.headers.authorization;
+  if (!authorization) return { authenticationMethod: "none" };
+  if (!authorization.startsWith("Basic ")) throw new Error("invalid_client");
+  const decoded = Buffer.from(authorization.slice(6), "base64").toString("utf8");
+  const separator = decoded.indexOf(":");
+  if (separator < 1) throw new Error("invalid_client");
+  const decodeFormValue = value => decodeURIComponent(value.replace(/\+/g, " "));
+  try {
+    return {
+      clientId: decodeFormValue(decoded.slice(0, separator)),
+      clientSecret: decodeFormValue(decoded.slice(separator + 1)),
+      authenticationMethod: "client_secret_basic"
+    };
+  } catch { throw new Error("invalid_client"); }
+}
+function oauthError(res, status, error, headers = {}) {
+  return json(res, status, { error }, headers);
+}
+async function bodyForm(req) {
+  let size = 0; const chunks = [];
+  for await (const chunk of req) {
+    const value = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+    size += value.length;
+    if (size > maxBodyBytes) throw new Error("request body too large");
+    chunks.push(value);
+  }
+  const parameters = new URLSearchParams(Buffer.concat(chunks).toString("utf8"));
+  const form = {};
+  for (const [key, value] of parameters) {
+    if (Object.hasOwn(form, key)) throw new Error("duplicate form parameter");
+    form[key] = value;
+  }
+  return form;
+}
+function escapeHtml(value) {
+  return String(value).replace(/[&<>"']/g, character => ({
+    "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"
+  })[character]);
+}
+function authorizationPage(res, client, request, requestId) {
+  const hidden = `<input type="hidden" name="request_id" value="${escapeHtml(requestId)}">`;
+  const scopes = request.scopes.map(scope => `<li>${escapeHtml(scope)}</li>`).join("");
+  const body = `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Authorize ${escapeHtml(client.client_name)}</title><h1>Authorize application</h1><p><strong>${escapeHtml(client.client_name)}</strong> requests access to Lixh Browser.</p><p>Resource: ${escapeHtml(request.resource)}</p><p>Requested permissions:</p><ul>${scopes}</ul><form method="post" action="/oauth/authorize/consent">${hidden}<button type="submit" name="decision" value="approve">Approve</button> <button type="submit" name="decision" value="deny">Deny</button></form></html>`;
+  res.writeHead(200, {
+    "content-type": "text/html; charset=utf-8",
+    "cache-control": "no-store",
+    "content-security-policy": "default-src 'none'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'",
+    "x-content-type-options": "nosniff",
+    "referrer-policy": "no-referrer"
+  });
+  res.end(body);
+}
+async function bodyJson(req) {
+  let size = 0; const chunks = [];
+  for await (const chunk of req) {
+    const b = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+    size += b.length;
+    if (size > maxBodyBytes) throw new Error("request body too large");
+    chunks.push(b);
+  }
+  return JSON.parse(Buffer.concat(chunks).toString("utf8"));
+}
+function sessionIdFrom(path) {
+  const match = path.match(/^\/api\/lixh-browser\/sessions\/([0-9a-f-]{36})(?:\/(events|actions|close|back|forward))?$/i);
+  return match ? { id: match[1], suffix: match[2] ?? "" } : null;
+}
+async function callWorker(path, method, body) {
+  const response = await fetch(workerUrl + path, {
+    method,
+    headers: { authorization: `Bearer ${workerToken}`, ...(body === undefined ? {} : { "content-type": "application/json" }) },
+    ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+    signal: AbortSignal.timeout(35_000)
+  });
+  const data = await response.json().catch(() => ({ error: "invalid worker response" }));
+  return { status: response.status, data };
+}
+async function callSessionWorker(sessionId, path, method, body) {
+  const result = await callWorker(path, method, body);
+  // A missing tab is not a missing session. Only the Worker session-level
+  // 404 is authoritative enough to revoke the Gateway ownership record.
+  if (result.status === 404 && result.data?.error === "session not found") {
+    await database.pool.query("UPDATE browser_session_ownership SET closed_at = now() WHERE worker_session_id = $1 AND closed_at IS NULL", [sessionId]);
+    screenshotLastCapture.delete(sessionId);
+  }
+  return result;
+}
+async function callWorkerImage(path) {
+  const response = await fetch(workerUrl + path, {
+    method: "GET",
+    headers: { authorization: `Bearer ${workerToken}` },
+    signal: AbortSignal.timeout(10_000)
+  });
+  if (!response.ok) {
+    const data = await response.json().catch(() => ({ error: "worker screenshot failed" }));
+    return { status: response.status, data };
+  }
+  return { status: response.status, data: Buffer.from(await response.arrayBuffer()), contentType: response.headers.get("content-type") ?? "image/jpeg" };
+}
+function pruneExpiredState(now = Date.now()) {
+  for (const [ip, record] of loginAttempts) {
+    if (now - record.startedAt >= loginAttemptTtlMs) loginAttempts.delete(ip);
+  }
+}
+function loginAllowed(ip) {
+  pruneExpiredState();
+  const record = loginAttempts.get(ip);
+  return record ? record.count < 8 : loginAttempts.size < maxTrackedLoginIps;
+}
+function recordLoginFailure(ip) {
+  const now = Date.now();
+  pruneExpiredState(now);
+  const old = loginAttempts.get(ip);
+  if (!old) {
+    if (loginAttempts.size >= maxTrackedLoginIps) return;
+    loginAttempts.set(ip, { count: 1, startedAt: now });
+  } else {
+    old.count++;
+  }
+}
+if (!workerToken) {
+  process.stderr.write("Missing required env: LIXH_BROWSER_WORKER_TOKEN\\n");
+  process.exit(1);
+}
+
+const cleanupInterval = setInterval(() => pruneExpiredState(), 60_000);
+cleanupInterval.unref();
+
+const server = createServer(async (req, res) => {
+  const url = new URL(req.url ?? "/", `http://${req.headers.host ?? "localhost"}`);
+  if (req.method === "GET" && url.pathname === "/health") return json(res, 200, { ok: true, service: "lixh-browser-gateway" });
+
+  if (req.method === "POST" && url.pathname === "/api/auth/login") {
+    if (!sameOrigin(req)) return json(res, 403, { error: "origin check failed" });
+    const ip = req.socket.remoteAddress ?? "unknown";
+    if (!loginAllowed(ip)) return json(res, 429, { error: "too many login attempts" });
+    try {
+      const body = await bodyJson(req);
+      const authenticatedUser = await authStore.authenticate(String(body.username ?? bootstrapUsername), String(body.password ?? ""));
+      if (!authenticatedUser) {
+        recordLoginFailure(ip);
+        return json(res, 401, { error: "invalid credentials" });
+      }
+      loginAttempts.delete(ip);
+      const session = await authStore.createSession(authenticatedUser.id);
+      return json(res, 200, { authenticated: true, user: { id: authenticatedUser.id, username: authenticatedUser.username, role: authenticatedUser.role } }, { "set-cookie": cookieHeader(session.token, authSessionLifetimeSeconds) });
+    } catch (error) { return json(res, 400, { error: error.message }); }
+  }
+
+  if (req.method === "GET" && (
+      url.pathname === "/.well-known/oauth-authorization-server" ||
+      url.pathname === protectedResourceMetadataPath()
+  )) {
+    const issuer = canonicalOAuthIssuer();
+    if (!issuer || !resourceAudience) return json(res, 503, { error: "OAuth metadata is not configured" });
+    const scopes = oauthScopes;
+    if (url.pathname === "/.well-known/oauth-authorization-server") {
+      return json(res, 200, {
+        issuer,
+        authorization_response_iss_parameter_supported: false,
+        client_id_metadata_document_supported: cimdClientResolver.enabled,
+        authorization_endpoint: new URL("/oauth/authorize", issuer).href,
+        token_endpoint: new URL("/oauth/token", issuer).href,
+        revocation_endpoint: new URL("/oauth/revoke", issuer).href,
+        response_types_supported: ["code"],
+        response_modes_supported: ["query"],
+        grant_types_supported: ["authorization_code", "refresh_token"],
+        code_challenge_methods_supported: ["S256"],
+        token_endpoint_auth_methods_supported: ["none", "client_secret_basic"],
+        revocation_endpoint_auth_methods_supported: ["none", "client_secret_basic"],
+        scopes_supported: scopes
+      }, { "cache-control": "public, max-age=300" });
+    }
+    return json(res, 200, {
+      resource: resourceAudience,
+      authorization_servers: [issuer],
+      bearer_methods_supported: ["header"],
+      scopes_supported: scopes
+    }, { "cache-control": "public, max-age=300" });
+  }
+
+  if (req.method === "POST" && (url.pathname === "/oauth/token" || url.pathname === "/oauth/revoke")) {
+    if (req.headers["content-type"]?.split(";")[0].trim().toLowerCase() !== "application/x-www-form-urlencoded") {
+      return oauthError(res, 400, "invalid_request");
+    }
+    try {
+      const form = await bodyForm(req);
+      if (Object.hasOwn(form, "client_secret")) return oauthError(res, 400, "invalid_client");
+      const credentials = basicClientCredentials(req);
+      const clientId = credentials.clientId ?? form.client_id;
+      const client = await oauthTokenStore.authenticateClient({ ...credentials, clientId });
+      if (url.pathname === "/oauth/revoke") {
+        if (typeof form.token !== "string" || !form.token) return oauthError(res, 400, "invalid_request");
+        await oauthTokenStore.revoke({ token: form.token, clientId: client.id });
+        res.writeHead(200, { "cache-control": "no-store", pragma: "no-cache" });
+        return res.end();
+      }
+      if (form.grant_type === "authorization_code") {
+        const tokens = await oauthTokenStore.exchangeAuthorizationCode({
+          code: form.code, clientId: client.id, redirectUri: form.redirect_uri,
+          codeVerifier: form.code_verifier, resource: form.resource
+        });
+        return json(res, 200, tokens, { pragma: "no-cache" });
+      }
+      if (form.grant_type === "refresh_token") {
+        const tokens = await oauthTokenStore.rotateRefreshToken({
+          refreshToken: form.refresh_token, clientId: client.id, resource: form.resource
+        });
+        if (tokens.error) return oauthError(res, 400, tokens.error);
+        return json(res, 200, tokens, { pragma: "no-cache" });
+      }
+      return oauthError(res, 400, "unsupported_grant_type");
+    } catch (error) {
+      if (error.message === "invalid_client") {
+        return oauthError(res, 401, "invalid_client", { "www-authenticate": 'Basic realm="oauth-token"' });
+      }
+      if (error.message === "invalid_grant") return oauthError(res, 400, "invalid_grant");
+      return oauthError(res, 400, "invalid_request");
+    }
+  }
+
+  if (req.method === "GET" && url.pathname === "/api/oauth/validate") {
+    const authorization = req.headers.authorization ?? "";
+    if (!/^Bearer /i.test(authorization) || !resourceAudience) {
+      return json(res, 401, { active: false }, { "www-authenticate": 'Bearer error="invalid_token"' });
+    }
+    try {
+      const principal = await oauthTokenStore.authenticateAccessToken({
+        token: authorization.slice(7), resource: resourceAudience
+      });
+      if (!principal) return json(res, 401, { active: false }, { "www-authenticate": 'Bearer error="invalid_token"' });
+      return json(res, 200, {
+        active: true, client_id: principal.clientId,
+        resource: principal.resource, scopes: principal.scopes
+      });
+    } catch {
+      return json(res, 503, { error: "token validation unavailable" });
+    }
+  }
+
+  let user;
+  try { user = await userSession(req, url.pathname, req.method); }
+  catch { return json(res, 503, { error: "authentication service unavailable" }); }
+  if (user?.authError === "insufficient_scope") {
+    return json(res, 403, { error: "insufficient_scope" }, {
+      "www-authenticate": `Bearer error="insufficient_scope", scope="${user.requiredScope}"`
+    });
+  }
+  if (req.method === "GET" && url.pathname === "/api/auth/me") return json(res, 200, { authenticated: !!user, user: user ? { id: user.id, username: user.username, role: user.role } : null });
+  if (req.method === "POST" && url.pathname === "/api/auth/logout") {
+    if (!sameOrigin(req)) return json(res, 403, { error: "origin check failed" });
+    await authStore.revokeSession(cookieToken(req));
+    return json(res, 200, { authenticated: false }, { "set-cookie": cookieHeader("", 0) });
+  }
+  if (!user && req.method === "GET" && url.pathname === "/oauth/authorize") {
+    const returnTo = url.pathname + url.search;
+    res.writeHead(302, {
+      location: "/?return_to=" + encodeURIComponent(returnTo),
+      "cache-control": "no-store",
+      "referrer-policy": "no-referrer"
+    });
+    return res.end();
+  }
+  if (!user) return json(res, 401, { error: "authentication required" });
+  if (req.method === "GET" && url.pathname === "/oauth/authorize") {
+    try {
+      const clientId = url.searchParams.get("client_id") ?? "";
+      let client = await oauthAuthorizationStore.getActiveClient(clientId);
+      if (!client && cimdClientResolver.isSupportedClientId(clientId)) {
+        const metadata = await cimdClientResolver.resolve(clientId);
+        await oauthClientStore.registerCimdClient(metadata, resourceAudience);
+        client = await oauthAuthorizationStore.getActiveClient(clientId);
+      }
+      const request = oauthAuthorizationStore.validateRequest({
+        responseType: url.searchParams.get("response_type"),
+        redirectUri: url.searchParams.get("redirect_uri"),
+        state: url.searchParams.get("state"),
+        scope: url.searchParams.get("scope"),
+        codeChallenge: url.searchParams.get("code_challenge"),
+        codeChallengeMethod: url.searchParams.get("code_challenge_method"),
+        resource: url.searchParams.get("resource"),
+        nonce: url.searchParams.get("nonce") ?? undefined
+      }, client);
+      const requestId = await oauthAuthorizationStore.createPendingAuthorization({
+        userId: user.id, clientId: client.id, request
+      });
+      authorizationPage(res, client, request, requestId);
+      return;
+    } catch (error) {
+      const errors = ["invalid_client", "unsupported_response_type", "invalid_redirect_uri", "invalid_state", "invalid_code_challenge", "invalid_scope", "invalid_target", "invalid_request"];
+      return json(res, 400, { error: errors.includes(error.message) ? error.message : "authorization_request_failed" });
+    }
+  }
+  if (req.method === "POST" && url.pathname === "/oauth/authorize/consent") {
+    if (!sameOrigin(req)) return json(res, 403, { error: "origin check failed" });
+    try {
+      const form = await bodyForm(req);
+      const result = await oauthAuthorizationStore.completeConsent({
+        requestId: form.request_id, userId: user.id, decision: form.decision
+      });
+      const callback = new URL(result.redirectUri);
+      callback.searchParams.set("state", result.state);
+      if (result.decision === "deny") callback.searchParams.set("error", "access_denied");
+      else callback.searchParams.set("code", result.code);
+      res.writeHead(302, { location: callback.href, "cache-control": "no-store", "referrer-policy": "no-referrer" });
+      return res.end();
+    } catch (error) {
+      return json(res, 400, { error: error.message === "invalid_consent_request" ? error.message : "consent_request_failed" });
+    }
+  }
+  if ((url.pathname.startsWith("/api/lixh-browser/") || url.pathname.startsWith("/api/admin/") || url.pathname.startsWith("/oauth/")) && req.method !== "GET" && user.authType !== "oauth" && !sameOrigin(req)) return json(res, 403, { error: "origin check failed" });
+
+  if (url.pathname.startsWith("/api/admin/")) {
+    if (user.role !== "admin") return json(res, 403, { error: "administrator permission required" });
+    if (req.method === "GET" && url.pathname === "/api/admin/users") {
+      try {
+        const users = await authStore.listUsers();
+        return json(res, 200, { users });
+      } catch { return json(res, 503, { error: "identity service unavailable" }); }
+    }
+    if (req.method === "POST" && url.pathname === "/api/admin/users") {
+      try {
+        const body = await bodyJson(req);
+        const created = await authStore.createUser(String(body.username ?? ""), body.password, user.id);
+        return json(res, 201, { user: created });
+      } catch (error) {
+        const status = error.message === "username already exists" ? 409
+          : error.message.startsWith("Username must") || error.message.startsWith("Password must") ? 400 : 503;
+        return json(res, status, { error: status === 503 ? "identity service unavailable" : error.message });
+      }
+    }
+    const userStatusMatch = url.pathname.match(/^\/api\/admin\/users\/([0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12})\/status$/i);
+    if (req.method === "PATCH" && userStatusMatch) {
+      try {
+        const body = await bodyJson(req);
+        const updated = await authStore.setUserStatus(userStatusMatch[1], String(body.status ?? ""), user.id);
+        if (!updated) return json(res, 404, { error: "user not found" });
+        for (const workerSessionId of updated.closedBrowserSessionIds ?? []) {
+          screenshotLastCapture.delete(workerSessionId);
+          try { await callWorker(`/v1/sessions/${workerSessionId}/close`, "POST"); } catch {}
+        }
+        const { closedBrowserSessionIds, ...userRecord } = updated;
+        return json(res, 200, { user: userRecord });
+      } catch (error) {
+        const status = error.message.startsWith("Invalid user status") || error.message.includes("last active administrator") || error.message.includes("disable their own account") ? 400 : 503;
+        return json(res, status, { error: status === 503 ? "identity service unavailable" : error.message });
+      }
+    }
+    if (req.method === "GET" && url.pathname === "/api/admin/oauth-clients") {
+      try {
+        return json(res, 200, { clients: await oauthClientStore.list() });
+      } catch { return json(res, 503, { error: "OAuth client registry unavailable" }); }
+    }
+    if (req.method === "POST" && url.pathname === "/api/admin/oauth-clients") {
+      try {
+        const body = await bodyJson(req);
+        const created = await oauthClientStore.create(body, user.id);
+        return json(res, 201, created);
+      } catch (error) {
+        const validation = /^(Client name|Client type|Provide |Redirect URI|At least one scope|Unsupported OAuth scope|Resource audience)/.test(error.message);
+        return json(res, validation ? 400 : 503, { error: validation ? error.message : "OAuth client registry unavailable" });
+      }
+    }
+    const oauthClientStatusMatch = url.pathname.match(/^\/api\/admin\/oauth-clients\/(lixh_[A-Za-z0-9_-]+)\/status$/);
+    if (req.method === "PATCH" && oauthClientStatusMatch) {
+      try {
+        const updated = await oauthClientStore.setStatus(oauthClientStatusMatch[1], String((await bodyJson(req)).status ?? ""), user.id);
+        return updated ? json(res, 200, { client: updated }) : json(res, 404, { error: "OAuth client not found" });
+      } catch (error) {
+        return json(res, error.message === "Invalid OAuth client status" ? 400 : 503,
+          { error: error.message === "Invalid OAuth client status" ? error.message : "OAuth client registry unavailable" });
+      }
+    }
+    return json(res, 404, { error: "not found" });
+  }
+
+  if (req.method === "POST" && url.pathname === "/api/lixh-browser/sessions") {
+    try {
+      const body = await bodyJson(req);
+      if (body.profile !== "android" && body.profile !== "iphone") return json(res, 400, { error: "invalid profile" });
+      const result = await callWorker("/v1/sessions", "POST", { profile: body.profile });
+      if (result.status >= 200 && result.status < 300 && result.data.session?.sessionId) {
+        const id = result.data.session.sessionId;
+        const persisted = await database.pool.query(
+          `INSERT INTO browser_session_ownership (worker_session_id, user_id, profile, created_at)
+           VALUES ($1, $2, $3, COALESCE($4::timestamptz, now()))
+           ON CONFLICT (worker_session_id) DO UPDATE
+             SET user_id = EXCLUDED.user_id, profile = EXCLUDED.profile,
+                 created_at = EXCLUDED.created_at, closed_at = NULL
+             WHERE browser_session_ownership.closed_at IS NOT NULL
+           RETURNING worker_session_id`,
+          [id, user.id, body.profile, result.data.session.createdAt ?? null]
+        );
+        if (!persisted.rowCount) {
+          await callWorker(`/v1/sessions/${id}/close`, "POST");
+          return json(res, 409, { error: "worker returned a session identifier that is already owned" });
+        }
+      }
+      return json(res, result.status, result.data);
+    } catch (error) { return json(res, 502, { error: error.message }); }
+  }
+
+  if (req.method === "GET" && url.pathname === "/api/lixh-browser/sessions") {
+    try {
+      const inventory = await callWorker("/v1/sessions", "GET");
+      if (inventory.status !== 200 || !Array.isArray(inventory.data.sessions)) {
+        return json(res, inventory.status >= 400 ? inventory.status : 502, inventory.data);
+      }
+      const activeIds = new Set(inventory.data.sessions.map(session => session?.sessionId).filter(id => typeof id === "string"));
+      const stale = await database.pool.query(
+        "UPDATE browser_session_ownership SET closed_at = now() WHERE closed_at IS NULL AND NOT (worker_session_id = ANY($1::uuid[])) RETURNING worker_session_id",
+        [[...activeIds]]
+      );
+      for (const row of stale.rows) screenshotLastCapture.delete(row.worker_session_id);
+      const owned = await database.pool.query(
+        "SELECT worker_session_id AS \"sessionId\", profile, created_at AS \"createdAt\" FROM browser_session_ownership WHERE user_id = $1 AND closed_at IS NULL ORDER BY created_at DESC",
+        [user.id]
+      );
+      return json(res, 200, { sessions: owned.rows });
+    } catch (error) { return json(res, 502, { error: error.message }); }
+  }
+
+  const screenshotMatch = url.pathname.match(/^\/api\/lixh-browser\/sessions\/([0-9a-f-]{36})\/screenshot$/i);
+  if (req.method === "GET" && screenshotMatch) {
+    const id = screenshotMatch[1];
+    const ownership = await database.pool.query("SELECT 1 FROM browser_session_ownership WHERE worker_session_id = $1 AND user_id = $2 AND closed_at IS NULL", [id, user.id]);
+    if (!ownership.rowCount) return json(res, 404, { error: "session not found" });
+    const lastCapture = screenshotLastCapture.get(id) ?? 0;
+    if (Date.now() - lastCapture < 700) return json(res, 429, { error: "screenshot rate limit exceeded" });
+    screenshotLastCapture.set(id, Date.now());
+    try {
+      const result = await callWorkerImage(`/v1/sessions/${id}/screenshot`);
+      if (result.status === 404 && result.data?.error === "session not found") {
+        await database.pool.query("UPDATE browser_session_ownership SET closed_at = now() WHERE worker_session_id = $1 AND closed_at IS NULL", [id]);
+        screenshotLastCapture.delete(id);
+      }
+      if (Buffer.isBuffer(result.data)) {
+        res.writeHead(200, { "content-type": result.contentType, "cache-control": "no-store, no-cache, must-revalidate", "x-content-type-options": "nosniff", "content-length": result.data.length });
+        return res.end(result.data);
+      }
+      return json(res, result.status, result.data);
+    } catch (error) { return json(res, 502, { error: error.message }); }
+  }
+
+  const tabsMatch = url.pathname.match(/^\/api\/lixh-browser\/sessions\/([0-9a-f-]{36})\/tabs$/i);
+  const tabMatch = url.pathname.match(/^\/api\/lixh-browser\/sessions\/([0-9a-f-]{36})\/tabs\/([0-9a-f-]{36})\/(activate|close)$/i);
+  if (tabsMatch || tabMatch) {
+    const id = (tabsMatch ?? tabMatch)[1];
+    const ownership = await database.pool.query("SELECT 1 FROM browser_session_ownership WHERE worker_session_id = $1 AND user_id = $2 AND closed_at IS NULL", [id, user.id]);
+    if (!ownership.rowCount) return json(res, 404, { error: "session not found" });
+    try {
+      if (tabsMatch && req.method === "GET") { const result = await callSessionWorker(id, `/v1/sessions/${id}/tabs`, "GET"); return json(res, result.status, result.data); }
+      if (tabsMatch && req.method === "POST") { const result = await callSessionWorker(id, `/v1/sessions/${id}/tabs`, "POST"); return json(res, result.status, result.data); }
+      if (tabMatch && req.method === "POST") { const result = await callSessionWorker(id, `/v1/sessions/${id}/tabs/${tabMatch[2]}/${tabMatch[3]}`, "POST"); return json(res, result.status, result.data); }
+    } catch (error) { return json(res, 502, { error: error.message }); }
+  }
+  const session = sessionIdFrom(url.pathname);
+  if (session) {
+    const ownership = await database.pool.query("SELECT 1 FROM browser_session_ownership WHERE worker_session_id = $1 AND user_id = $2 AND closed_at IS NULL", [session.id, user.id]);
+    if (!ownership.rowCount) return json(res, 404, { error: "session not found" });
+    try {
+      if (!session.suffix && req.method === "POST") {
+        const body = await bodyJson(req);
+        const result = await callSessionWorker(session.id, `/v1/sessions/${session.id}`, "POST", body);
+        return json(res, result.status, result.data);
+      }
+      if ((session.suffix === "back" || session.suffix === "forward") && req.method === "POST") {
+        const result = await callSessionWorker(session.id, "/v1/sessions/" + session.id + "/" + session.suffix, "POST");
+        return json(res, result.status, result.data);
+      }
+      if (session.suffix === "events" && req.method === "GET") {
+        const result = await callSessionWorker(session.id, `/v1/sessions/${session.id}/events`, "GET");
+        return json(res, result.status, result.data);
+      }
+      if (session.suffix === "actions" && req.method === "POST") {
+        const body = await bodyJson(req);
+        const result = await callSessionWorker(session.id, `/v1/sessions/${session.id}/actions`, "POST", body);
+        return json(res, result.status, result.data);
+      }
+      if (session.suffix === "close" && req.method === "POST") {
+        const result = await callSessionWorker(session.id, `/v1/sessions/${session.id}/close`, "POST");
+        if (result.status >= 200 && result.status < 300) {
+          await database.pool.query("UPDATE browser_session_ownership SET closed_at = now() WHERE worker_session_id = $1 AND user_id = $2 AND closed_at IS NULL", [session.id, user.id]);
+          screenshotLastCapture.delete(session.id);
+        }
+        return json(res, result.status, result.data);
+      }
+    } catch (error) { return json(res, 502, { error: error.message }); }
+  }
+  return json(res, 404, { error: "not found" });
+});
+
+await database.migrate();
+await authStore.bootstrapAdministrator(bootstrapUsername, bootstrapPassword);
+server.listen(port, host, () => process.stdout.write(`Lixh Browser gateway listening on http://${host}:${port}\\n`));
+
+async function shutdown() {
+  clearInterval(cleanupInterval);
+  await new Promise((resolve, reject) => {
+    server.close(error => error ? reject(error) : resolve());
+    server.closeIdleConnections();
+  });
+  await database.close();
+}
+
+process.once("SIGTERM", () => {
+  void shutdown().catch(error => {
+    process.stderr.write(`Gateway shutdown failed: ${error instanceof Error ? error.message : "unknown error"}\\n`);
+    process.exitCode = 1;
+  });
+});
+process.once("SIGINT", () => {
+  void shutdown().catch(error => {
+    process.stderr.write(`Gateway shutdown failed: ${error instanceof Error ? error.message : "unknown error"}\\n`);
+    process.exitCode = 1;
+  });
+});
