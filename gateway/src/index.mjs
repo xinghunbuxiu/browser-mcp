@@ -632,7 +632,7 @@ const server = createServer(async (req, res) => {
         `SELECT worker_session_id AS "sessionId", profile, created_at AS "createdAt",
                 lifecycle_state AS status, lost_at AS "lostAt"
          FROM browser_session_ownership
-         WHERE user_id = $1 AND lifecycle_state IN ('active', 'lost', 'expired', 'closed')
+         WHERE user_id = $1 AND lifecycle_state IN ('active', 'lost', 'expired')
          ORDER BY created_at DESC`,
         [user.id]
       );
