@@ -7,6 +7,9 @@ const upstream = readFileSync("/etc/resolv.conf", "utf8")
   .match(/^nameserver\s+(\S+)/m)?.[1] ?? "127.0.0.11";
 let phase = "public";
 let aQueries = 0;
+let forwardedQueries = 0;
+let forwardedResponses = 0;
+let forwardFailures = 0;
 const dns = createSocket("udp4");
 
 function sendServFail(packet, remote) {
@@ -21,8 +24,6 @@ function sendServFail(packet, remote) {
 }
 
 function forwardQuery(packet, remote) {
-  // Give every upstream request an ephemeral source port and its own socket.
-  // This avoids sharing the DNS listener socket with Docker's DNS forwarder.
   const upstreamSocket = createSocket("udp4");
   let settled = false;
   const finish = callback => {
@@ -32,14 +33,32 @@ function forwardQuery(packet, remote) {
     upstreamSocket.close();
     callback();
   };
-  const timeout = setTimeout(() => finish(() => sendServFail(packet, remote)), 5000);
+  const timeout = setTimeout(() => {
+    forwardFailures += 1;
+    process.stderr.write(`DNS upstream timeout: server=${upstream}\n`);
+    finish(() => sendServFail(packet, remote));
+  }, 5000);
+
   upstreamSocket.on("message", response => {
-    if (response.length < 12 || (response.readUInt16BE(2) & 0x8000) === 0) return;
+    if (response.length < 12 ||
+        response.readUInt16BE(0) !== packet.readUInt16BE(0) ||
+        (response.readUInt16BE(2) & 0x8000) === 0) return;
+    forwardedResponses += 1;
     finish(() => dns.send(response, remote.port, remote.address));
   });
-  upstreamSocket.on("error", () => finish(() => sendServFail(packet, remote)));
-  upstreamSocket.send(packet, 53, upstream, error => {
-    if (error) finish(() => sendServFail(packet, remote));
+  upstreamSocket.on("error", error => {
+    forwardFailures += 1;
+    process.stderr.write(`DNS upstream socket error: ${error.message}\n`);
+    finish(() => sendServFail(packet, remote));
+  });
+  upstreamSocket.connect(53, upstream, () => {
+    forwardedQueries += 1;
+    upstreamSocket.send(packet, error => {
+      if (!error) return;
+      forwardFailures += 1;
+      process.stderr.write(`DNS upstream send error: ${error.message}\n`);
+      finish(() => sendServFail(packet, remote));
+    });
   });
 }
 
@@ -92,7 +111,7 @@ createHttpServer((request, response) => {
   }
   if (request.method === "GET" && request.url === "/stats") {
     response.writeHead(200, { "content-type": "application/json" });
-    response.end(JSON.stringify({ hostname, phase, aQueries }));
+    response.end(JSON.stringify({ hostname, phase, aQueries, forwardedQueries, forwardedResponses, forwardFailures }));
     return;
   }
   response.writeHead(404).end();

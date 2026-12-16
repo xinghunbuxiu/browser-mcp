@@ -111,6 +111,8 @@ jobs:
           curl -sv --max-time 5 -H 'Host: browser.test' http://127.0.0.1:4173/health || true
       - name: Verify Egress Proxy blocks private and special-use destinations
         run: docker compose --env-file deploy/.env -f deploy/compose.yaml exec -T gateway node src/egress-proxy-smoke.mjs
+      - name: Verify ordinary DNS forwarding through the CI resolver
+        run: docker compose --env-file deploy/.env -f deploy/compose.yaml -f deploy/compose.dns-rebinding.yaml exec -T gateway node src/dns-forwarding-smoke.mjs
       - name: Verify real Squid DNS rebinding protection
         run: docker compose --env-file deploy/.env -f deploy/compose.yaml -f deploy/compose.dns-rebinding.yaml exec -T gateway node src/dns-rebinding-smoke.mjs
       - name: Exercise login, browser navigation, egress and screenshot through Console
