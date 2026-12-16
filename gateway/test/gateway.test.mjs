@@ -610,6 +610,10 @@ test("gateway authenticates users, proxies owned sessions and protects Worker to
   const afterRaceSessions = (await afterInventoryRace.json()).sessions;
   assert.ok(afterRaceSessions.some(session => session.sessionId === racingSessionId && session.status === "active"),
     "a session created concurrently with inventory reconciliation must remain active");
+  const closeRacingSession = await fetch(base + "/api/lixh-browser/sessions/" + racingSessionId + "/close", {
+    method: "POST", headers
+  });
+  assert.equal(closeRacingSession.status, 200, "the concurrency fixture must be closed before restart assertions");
 
   gateway.kill("SIGTERM");
   await once(gateway, "exit");
