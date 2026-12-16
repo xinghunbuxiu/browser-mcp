@@ -83,6 +83,7 @@ export default function App() {
   const [traceSearch, setTraceSearch] = useState("");
   const [traceEventFilter, setTraceEventFilter] = useState<"all" | "navigation" | "action" | "failed">("all");
   const [traceDiagnosticFilter, setTraceDiagnosticFilter] = useState<"all" | "errors" | "console" | "network">("all");
+  const [focusedTraceDiagnosticId, setFocusedTraceDiagnosticId] = useState<string | null>(null);
   const [showScreenshotGallery, setShowScreenshotGallery] = useState(false);
   const [selectedScreenshot, setSelectedScreenshot] = useState<string | null>(null);
   const [tabs, setTabs] = useState<TabItem[]>([]);
@@ -100,6 +101,10 @@ export default function App() {
   const [coordEndY, setCoordEndY] = useState("180");
   const [wheelDeltaX, setWheelDeltaX] = useState("0");
   const [wheelDeltaY, setWheelDeltaY] = useState("600");
+  useEffect(() => {
+    if (!focusedTraceDiagnosticId) return;
+    document.getElementById("trace-diagnostic-" + focusedTraceDiagnosticId)?.scrollIntoView({ behavior: "smooth", block: "center" });
+  }, [focusedTraceDiagnosticId]);
   useEffect(() => {
     setScreenshotError(false);
     setTabs([]);
@@ -324,7 +329,16 @@ export default function App() {
                     <p>{structuredDiagnosis.summary}</p>
                     <div className="trace-structured-category">分类：{({ selector_not_found: "未找到目标元素", selector_ambiguous: "选择器匹配不唯一", element_not_visible: "目标元素不可见", navigation_failed: "导航未成功", network_failed: "请求传输失败", http_response_error: "HTTP 错误响应", page_error: "页面脚本异常", browser_timeout: "浏览器操作超时", unknown: "原因未确定" } as Record<string, string>)[structuredDiagnosis.failureCategory] || structuredDiagnosis.failureCategory}</div>
                     <div className="trace-structured-evidence"><b>可追溯证据（{structuredDiagnosis.evidence.length}）</b>
-                      {structuredDiagnosis.evidence.map((item, evidenceIndex) => <small key={item.refType + item.refId + evidenceIndex}>{item.refType === "diagnostic" ? "诊断事件" : "操作事件"} · {item.refId}：{item.detail}</small>)}
+                      {structuredDiagnosis.evidence.map((item, evidenceIndex) => {
+                        const diagnostic = item.refType === "diagnostic" ? traceManifest.diagnostics.find(entry => entry.eventId === item.refId) : undefined;
+                        return <div className="trace-evidence-row" key={item.refType + item.refId + evidenceIndex}>
+                          <span>{item.refType === "diagnostic" ? "诊断事件" : "操作事件"} · {item.refId}</span>
+                          {diagnostic ? <>
+                            <small>{diagnostic.type.toUpperCase()} · {new Date(diagnostic.occurredAt).toLocaleTimeString()}{diagnostic.method ? " · " + diagnostic.method : ""}{diagnostic.status !== undefined ? " · HTTP " + diagnostic.status : ""}{diagnostic.level ? " · " + diagnostic.level : ""}{diagnostic.durationMs !== undefined ? " · " + diagnostic.durationMs + " ms" : ""}</small>
+                            <button type="button" onClick={() => { setTraceSearch(""); setTraceDiagnosticFilter("all"); setFocusedTraceDiagnosticId(diagnostic.eventId); }}>定位原始事件</button>
+                          </> : <small>当前操作事件 · {event.action || event.type || "操作"} · {event.sequence}</small>}
+                        </div>;
+                      })}
                     </div>
                     <small className="trace-structured-note">该摘要由规则与采集证据生成，不是 AI 根因结论；请结合下方原始事件核对。</small>
                   </div>}
@@ -370,7 +384,7 @@ export default function App() {
                 const isNetwork = ["request","response","requestfailed"].includes(item.type);
                 const kindMatch = traceDiagnosticFilter === "all" || (traceDiagnosticFilter === "errors" ? isError : traceDiagnosticFilter === "console" ? isConsole : isNetwork);
                 return textMatch && kindMatch;
-              }).slice(-100).reverse().map(item => <div className="trace-diagnostic" key={item.eventId}>
+              }).slice(-100).reverse().map(item => <div id={"trace-diagnostic-" + item.eventId} className={"trace-diagnostic" + (focusedTraceDiagnosticId === item.eventId ? " focused" : "")} key={item.eventId}>
                 <span className={item.type === "pageerror" || item.level === "error" || item.type === "requestfailed" || (item.status ?? 0) >= 400 ? "diagnostic-kind error" : "diagnostic-kind"}>{item.type.toUpperCase()}</span>
                 <small>{item.method ? item.method + " " : ""}{item.message || item.failure || item.url || "—"}{item.status ? ` · HTTP ${item.status}` : ""}</small>
                 <time>{new Date(item.occurredAt).toLocaleTimeString()}{item.durationMs === undefined ? "" : ` · ${item.durationMs} ms`}</time>

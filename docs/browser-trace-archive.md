@@ -45,3 +45,6 @@ Network diagnostics now carry a random per-request correlation ID shared by the 
 ## Machine-readable diagnosis summaries
 
 Manifest schema version 1 includes a `diagnosisSummaries` array for failed operations. Each entry carries a stable schema version, operation sequence/tab/time references, a concise category label, heuristic confidence, and evidence references. Diagnostic references are retained only when their IDs are present in that operation's correlated diagnostic ID list; operation evidence must refer to that operation's sequence. If no verifiable evidence remains, the summary is downgraded to `unknown` with low confidence. These summaries are derived locally from captured evidence; no model API or third-party service is called. Consumers must resolve references against the manifest's `events` and `diagnostics` arrays and must not interpret temporal association as causation.
+
+
+结构化诊断摘要中的诊断证据会解析到同一归档内的原始诊断事件。控制台仅展示事件类型、时间、HTTP 状态、方法、级别和耗时等有限元数据，不在证据卡片中复制原始 URL、消息、请求头或请求体；“定位原始事件”会跳转到诊断列表对应记录。摘要证据引用无法解析时不提供跳转。此限制只针对结构化证据卡片，不改变原始诊断列表已有的展示与筛选行为。
