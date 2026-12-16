@@ -7,7 +7,7 @@ type TabItem = { tabId: string; url: string; title: string; active: boolean };
 type EventItem = { sequence?: number; occurredAt?: string; startedAt?: string; completedAt?: string; tabId?: string; diagnosticEventIds?: string[]; type?: string; action?: string; outcome?: string; url?: string; durationMs?: number; screenshotAvailable?: boolean; error?: string; diagnosis?: { category: string; confidence: "high" | "medium" | "low"; heuristic: true; evidence: { source: string; id: string; detail: string }[] } };
 type DiagnosticItem = { eventId: string; requestId?: string; occurredAt: string; tabId: string; type: "console" | "pageerror" | "request" | "response" | "requestfailed"; level?: string; message?: string; method?: string; url?: string; status?: number; durationMs?: number; failure?: string };
 type StructuredDiagnosisSummary = { schemaVersion: 1; operation: { sequence: number; tabId: string; startedAt: string; completedAt: string }; summary: string; failureCategory: string; confidence: "high" | "medium" | "low"; heuristic: true; evidence: { refType: "operation" | "diagnostic"; refId: string; detail: string }[] };
-type TraceManifest = { sessionId: string; profile: Profile; engine: string; createdAt: string; closedAt: string; traceAvailable: boolean; events: EventItem[]; diagnostics: DiagnosticItem[]; diagnosisSummaries?: StructuredDiagnosisSummary[]; screenshots: { name: string; sizeBytes: number }[] };
+type TraceManifest = { sessionId: string; profile: Profile; engine: string; createdAt: string; closedAt: string; traceAvailable: boolean; traceTruncated?: boolean; events: EventItem[]; diagnostics: DiagnosticItem[]; diagnosisSummaries?: StructuredDiagnosisSummary[]; screenshots: { name: string; sizeBytes: number }[] };
 type ArchiveItem = { sessionId: string; profile: Profile; closedAt: string; expiresAt: string; eventCount: number; diagnosticCount: number; screenshotCount: number; traceAvailable: boolean };
 const API = "/api/lixh-browser";
 function authorizationReturnTarget(): string | null {
@@ -267,6 +267,7 @@ export default function App() {
             </div>
           </div>
           <div className="trace-warning"><ShieldCheck size={14}/> Trace 可能包含网页 DOM、页面内容和网络元数据。下载后请妥善保管。</div>
+          {traceManifest.traceTruncated && <div className="trace-warning">本归档的 Playwright Trace 已达到记录上限或大小上限，内容不完整；操作时间线、诊断和保留的步骤截图仍可查看。</div>}
           <div className="trace-tools">
             <input aria-label="搜索追踪内容" value={traceSearch} onChange={event => setTraceSearch(event.target.value)} placeholder="搜索操作、URL、错误、请求…" />
             <div className="trace-filter-group" aria-label="操作筛选">
