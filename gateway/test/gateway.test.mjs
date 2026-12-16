@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { createServer } from "node:http";
+import { createServer, request as httpRequest } from "node:http";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
 import { createHash } from "node:crypto";
@@ -157,12 +157,18 @@ test("gateway authenticates users, proxies owned sessions and protects Worker to
     body: JSON.stringify({ password: "admin-password-strong" })
   });
   assert.equal(missingOriginLogin.status, 403, "browser login mutations must reject missing Origin");
-  const hostileHostLogin = await fetch(base + "/api/auth/login", {
-    method: "POST",
-    headers: { origin, host: "attacker.example", "content-type": "application/json" },
-    body: JSON.stringify({ password: "admin-password-strong" })
+  const hostileHostLogin = await new Promise((resolve, reject) => {
+    const request = httpRequest({
+      hostname: "127.0.0.1", port: gatewayPort, path: "/api/auth/login", method: "POST",
+      headers: { host: "attacker.example", origin, "content-type": "application/json" }
+    }, response => {
+      response.resume();
+      response.on("end", () => resolve(response));
+    });
+    request.on("error", reject);
+    request.end(JSON.stringify({ password: "admin-password-strong" }));
   });
-  assert.equal(hostileHostLogin.status, 403, "the reverse proxy must preserve the configured public Host");
+  assert.equal(hostileHostLogin.statusCode, 403, "the reverse proxy must preserve the configured public Host");
   const unauth = await fetch(base + "/api/lixh-browser/sessions");
   assert.equal(unauth.status, 401);
   const badLogin = await fetch(base + "/api/auth/login", { method: "POST", headers: { origin, "content-type": "application/json" }, body: JSON.stringify({ password: "wrong" }) });
