@@ -161,6 +161,31 @@ export class SessionManager {
     }
   }
 
+  private async recoverAfterPageCrash(sessionId: string): Promise<void> {
+    try {
+      await this.withSessionOperation(sessionId, async session => {
+        if (session.pages.size > 0 || session.pendingTabs >= MAX_TABS_PER_SESSION) return;
+        session.pendingTabs += 1;
+        try {
+          const replacement = await session.context.newPage();
+          // The context "page" event normally registers this first; explicit
+          // registration keeps recovery deterministic across Playwright timing.
+          session.registerPage(replacement);
+        } finally {
+          session.pendingTabs -= 1;
+        }
+      });
+    } catch {
+      // If a crashed renderer cannot be replaced, stop advertising this
+      // unusable context. Gateway inventory reconciliation will mark it lost.
+      const session = this.sessions.get(sessionId);
+      if (session && !session.closing && session.pages.size === 0) {
+        this.sessions.delete(sessionId);
+        await session.context.close().catch(() => undefined);
+      }
+    }
+  }
+
   async create(profile: DeviceProfile): Promise<SessionSummary> {
     if (this.sessions.size + this.pendingCreates + this.pendingCloses >= MAX_ACTIVE_SESSIONS) {
       throw new Error("worker session capacity reached");
@@ -285,9 +310,11 @@ export class SessionManager {
         newPage.on("close", removePage);
         newPage.on("crash", () => {
           // A crashed page must not remain selectable as the active tab.
-          // Other tabs in the same isolated context remain usable.
+          // Keep other tabs; if this was the last tab, create a clean blank
+          // replacement so the session remains usable.
           removePage();
           void newPage.close().catch(() => undefined);
+          if (pages.size === 0) void this.recoverAfterPageCrash(sessionId);
         });
       };
       context.on("page", registerPage);

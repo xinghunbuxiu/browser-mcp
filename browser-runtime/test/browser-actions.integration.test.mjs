@@ -210,6 +210,36 @@ test("tab creation registration and active-tab fallback remain deterministic", {
 });
 
 
+test("a crashed last tab is replaced with a clean usable tab", { timeout: 120_000 }, async () => {
+  const testOnlyValidator = async input => ({ ok: true, url: new URL(input) });
+  const manager = new SessionManager(testOnlyValidator);
+  let session;
+  try {
+    session = await manager.create("android");
+    const original = (await manager.listTabs(session.sessionId))[0];
+    assert.ok(original);
+    const originalPage = manager.sessions.get(session.sessionId).pages.get(original.tabId);
+    const cdp = await originalPage.context().newCDPSession(originalPage);
+    await cdp.send("Page.crash").catch(() => undefined);
+
+    let tabs = [];
+    for (let attempt = 0; attempt < 100; attempt += 1) {
+      tabs = await manager.listTabs(session.sessionId).catch(() => []);
+      if (tabs.length === 1 && tabs[0].tabId !== original.tabId) break;
+      await new Promise(resolve => setTimeout(resolve, 50));
+    }
+    assert.equal(tabs.length, 1, "the session should recover one replacement tab");
+    assert.notEqual(tabs[0].tabId, original.tabId);
+    assert.equal(tabs[0].active, true);
+    assert.equal(tabs[0].url, "about:blank");
+    const action = await manager.executeAction(session.sessionId, { type: "wait", selector: "body" });
+    assert.equal(action.outcome, "success", "the replacement tab must accept browser operations");
+  } finally {
+    if (session) await manager.close(session.sessionId);
+    await manager.shutdown();
+  }
+});
+
 test("native Playwright can open a nested popup from a popup page", { timeout: 60_000 }, async () => {
   const browser = await chromium.launch({ headless: true });
   let context;
