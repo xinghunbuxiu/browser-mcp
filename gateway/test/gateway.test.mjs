@@ -30,6 +30,8 @@ test("gateway authenticates users, proxies owned sessions and protects Worker to
   let workerInstanceId = "523e4567-e89b-42d3-a456-426614174000";
   let workerInventoryStatus = 200;
   let workerSessionSequence = 0;
+  let workerCreateRequests = 0;
+  let inventoryGate = null;
   const worker = createServer(async (req, res) => {
     assert.equal(req.headers.authorization, "Bearer worker-secret");
     const url = new URL(req.url, "http://worker");
@@ -39,10 +41,16 @@ test("gateway authenticates users, proxies owned sessions and protects Worker to
         res.writeHead(workerInventoryStatus).end(JSON.stringify({ error: "inventory unavailable" }));
         return;
       }
-      res.end(JSON.stringify({ workerInstanceId, sessions: [...workerSessions].map(sessionId => ({ sessionId })) }));
+      const snapshot = [...workerSessions].map(sessionId => ({ sessionId }));
+      if (inventoryGate) {
+        inventoryGate.started();
+        await inventoryGate.releasePromise;
+      }
+      res.end(JSON.stringify({ workerInstanceId, sessions: snapshot }));
       return;
     }
     if (req.method === "POST" && url.pathname === "/v1/sessions") {
+      workerCreateRequests += 1;
       const body = await new Promise(resolve => { let s = ""; req.on("data", c => s += c); req.on("end", () => resolve(JSON.parse(s))); });
       const sessionId = "123e4567-e89b-42d3-a456-" + String(426614174000 + workerSessionSequence++).padStart(12, "0");
       workerSessions.add(sessionId);
@@ -574,6 +582,34 @@ test("gateway authenticates users, proxies owned sessions and protects Worker to
   const afterTransientInventoryFailure = await fetch(base + "/api/lixh-browser/sessions", { headers });
   assert.equal((await afterTransientInventoryFailure.json()).sessions[0].status, "active",
     "a failed inventory request must not mark live sessions lost");
+
+  // Hold a stale Runtime snapshot after it is captured, then race a new
+  // session creation against reconciliation. The shared advisory lock must
+  // prevent the new session from reaching Runtime until reconciliation ends.
+  let signalInventoryStarted;
+  let releaseInventory;
+  const inventoryStarted = new Promise(resolve => { signalInventoryStarted = resolve; });
+  const inventoryRelease = new Promise(resolve => { releaseInventory = resolve; });
+  inventoryGate = { started: signalInventoryStarted, releasePromise: inventoryRelease };
+  const createCountBeforeRace = workerCreateRequests;
+  const racingInventory = fetch(base + "/api/lixh-browser/sessions", { headers });
+  await inventoryStarted;
+  const racingCreate = fetch(base + "/api/lixh-browser/sessions", {
+    method: "POST", headers, body: JSON.stringify({ profile: "android" })
+  });
+  await new Promise(resolve => setTimeout(resolve, 100));
+  assert.equal(workerCreateRequests, createCountBeforeRace,
+    "session creation must wait while an older Runtime inventory is being reconciled");
+  releaseInventory();
+  const [racingInventoryResponse, racingCreateResponse] = await Promise.all([racingInventory, racingCreate]);
+  inventoryGate = null;
+  assert.equal(racingInventoryResponse.status, 200);
+  assert.equal(racingCreateResponse.status, 201);
+  const racingSessionId = (await racingCreateResponse.json()).session.sessionId;
+  const afterInventoryRace = await fetch(base + "/api/lixh-browser/sessions", { headers });
+  const afterRaceSessions = (await afterInventoryRace.json()).sessions;
+  assert.ok(afterRaceSessions.some(session => session.sessionId === racingSessionId && session.status === "active"),
+    "a session created concurrently with inventory reconciliation must remain active");
 
   gateway.kill("SIGTERM");
   await once(gateway, "exit");

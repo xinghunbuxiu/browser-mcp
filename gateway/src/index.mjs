@@ -570,6 +570,7 @@ const server = createServer(async (req, res) => {
       if (body.profile !== "android" && body.profile !== "iphone") return json(res, 400, { error: "invalid profile" });
       client = await database.pool.connect();
       await client.query("BEGIN");
+      await client.query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", ["lixh-browser-runtime-inventory"]);
       await client.query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", [user.id]);
       const activeCount = await client.query(
         "SELECT count(*)::int AS count FROM browser_session_ownership WHERE user_id = $1 AND lifecycle_state = 'active'",
@@ -668,18 +669,27 @@ const server = createServer(async (req, res) => {
   }
 
   if (req.method === "GET" && url.pathname === "/api/lixh-browser/sessions") {
+    let client;
     try {
+      client = await database.pool.connect();
+      await client.query("BEGIN");
+      // Serialize the Runtime snapshot with session creation. Otherwise a
+      // session created after the snapshot but before reconciliation could be
+      // incorrectly marked lost because it was absent from the older snapshot.
+      await client.query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", ["lixh-browser-runtime-inventory"]);
       const inventory = await callWorker("/v1/sessions", "GET");
       if (inventory.status !== 200 || !Array.isArray(inventory.data.sessions)) {
+        await client.query("ROLLBACK");
         return json(res, inventory.status >= 400 ? inventory.status : 502, inventory.data);
       }
       const workerInstanceId = inventory.data.workerInstanceId;
       if (typeof workerInstanceId !== "string" || !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(workerInstanceId)) {
+        await client.query("ROLLBACK");
         return json(res, 502, { error: "worker returned an invalid process incarnation" });
       }
       const activeIds = new Set(inventory.data.sessions.map(session => session?.sessionId)
         .filter(id => typeof id === "string" && /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(id)));
-      const stale = await database.pool.query(
+      const stale = await client.query(
         `UPDATE browser_session_ownership
          SET lifecycle_state = 'lost', lost_at = COALESCE(lost_at, now())
          WHERE lifecycle_state = 'active'
@@ -688,7 +698,7 @@ const server = createServer(async (req, res) => {
         [workerInstanceId, [...activeIds]]
       );
       for (const row of stale.rows) screenshotLastCapture.delete(row.worker_session_id);
-      const owned = await database.pool.query(
+      const owned = await client.query(
         `SELECT worker_session_id AS "sessionId", profile, created_at AS "createdAt",
                 lifecycle_state AS status, lost_at AS "lostAt"
          FROM browser_session_ownership
@@ -696,8 +706,14 @@ const server = createServer(async (req, res) => {
          ORDER BY created_at DESC`,
         [user.id]
       );
+      await client.query("COMMIT");
       return json(res, 200, { sessions: owned.rows });
-    } catch (error) { return json(res, 502, { error: error.message }); }
+    } catch (error) {
+      if (client) await client.query("ROLLBACK").catch(() => undefined);
+      return json(res, 502, { error: error.message });
+    } finally {
+      client?.release();
+    }
   }
 
   const screenshotMatch = url.pathname.match(/^\/api\/lixh-browser\/sessions\/([0-9a-f-]{36})\/screenshot$/i);
