@@ -4,6 +4,9 @@ import { createServer } from "node:http";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
 import { createHash } from "node:crypto";
+import pg from "pg";
+
+const { Pool } = pg;
 
 async function freePort() {
   const server = createServer();
@@ -90,10 +93,10 @@ test("gateway authenticates users, proxies owned sessions and protects Worker to
   });
   worker.listen(workerPort, "127.0.0.1");
   await once(worker, "listening");
-  const launchGateway = () => {
+  const launchGateway = (extraEnv = {}) => {
     const child = spawn(process.execPath, ["src/index.mjs"], {
       cwd: new URL("..", import.meta.url),
-      env: { ...process.env, LIXH_BROWSER_GATEWAY_PORT: String(gatewayPort), LIXH_BROWSER_WORKER_URL: `http://127.0.0.1:${workerPort}`, LIXH_BROWSER_WORKER_TOKEN: "worker-secret", LIXH_BROWSER_BOOTSTRAP_USERNAME: "admin", LIXH_BROWSER_BOOTSTRAP_PASSWORD: "admin-password-strong", LIXH_BROWSER_RESOURCE_AUDIENCE: "https://resource.example/mcp", LIXH_BROWSER_OAUTH_ISSUER: "https://resource.example", LIXH_BROWSER_OAUTH_CIMD_ALLOWED_HOSTS: "chatgpt.com", LIXH_BROWSER_MAX_ACTIVE_SESSIONS_PER_USER: "2" },
+      env: { ...process.env, LIXH_BROWSER_GATEWAY_PORT: String(gatewayPort), LIXH_BROWSER_WORKER_URL: `http://127.0.0.1:${workerPort}`, LIXH_BROWSER_WORKER_TOKEN: "worker-secret", LIXH_BROWSER_BOOTSTRAP_USERNAME: "admin", LIXH_BROWSER_BOOTSTRAP_PASSWORD: "admin-password-strong", LIXH_BROWSER_RESOURCE_AUDIENCE: "https://resource.example/mcp", LIXH_BROWSER_OAUTH_ISSUER: "https://resource.example", LIXH_BROWSER_OAUTH_CIMD_ALLOWED_HOSTS: "chatgpt.com", LIXH_BROWSER_MAX_ACTIVE_SESSIONS_PER_USER: "2", ...extraEnv },
       stdio: ["ignore", "pipe", "pipe"]
     });
     child.diagnosticOutput = "";
@@ -687,5 +690,71 @@ test("gateway authenticates users, proxies owned sessions and protects Worker to
     headers: { origin, "content-type": "application/json" },
     body: JSON.stringify({ password: "admin-password-strong" })
   });
+
   assert.equal(lockedOut.status, 429, "the ninth attempt must be rate limited");
+
+  // Restart with a short TTL only after the main integration flow is complete.
+  // Hold an explicit close inside its transaction while the TTL sweeper wakes;
+  // the sweeper must wait on the shared lifecycle lock and must not overwrite
+  // the user's final closed state with expired.
+  gateway.kill("SIGTERM");
+  await once(gateway, "exit");
+  gateway = launchGateway({
+    LIXH_BROWSER_SESSION_IDLE_TTL_SECONDS: "1",
+    LIXH_BROWSER_SESSION_ABSOLUTE_TTL_SECONDS: "1",
+    LIXH_BROWSER_SESSION_CLEANUP_INTERVAL_SECONDS: "2"
+  });
+  await waitFor(base + "/health", gateway);
+  await new Promise(resolve => setTimeout(resolve, 2_100)); // let the first empty sweep finish
+
+  const expiryLogin = await fetch(base + "/api/auth/login", {
+    method: "POST", headers: { origin, "content-type": "application/json" },
+    body: JSON.stringify({ password: "admin-password-strong" })
+  });
+  assert.equal(expiryLogin.status, 200);
+  const expiryCookie = expiryLogin.headers.get("set-cookie").split(";")[0];
+  const expiryHeaders = { cookie: expiryCookie, origin, "content-type": "application/json" };
+  const expiryCreated = await fetch(base + "/api/lixh-browser/sessions", {
+    method: "POST", headers: expiryHeaders, body: JSON.stringify({ profile: "android" })
+  });
+  assert.equal(expiryCreated.status, 201);
+  const expirySessionId = (await expiryCreated.json()).session.sessionId;
+
+  let signalExpiryCloseStarted;
+  let releaseExpiryClose;
+  const expiryCloseStarted = new Promise(resolve => { signalExpiryCloseStarted = resolve; });
+  const expiryCloseRelease = new Promise(resolve => { releaseExpiryClose = resolve; });
+  closeGate = { started: signalExpiryCloseStarted, releasePromise: expiryCloseRelease };
+  const expiryCloseRequest = fetch(base + "/api/lixh-browser/sessions/" + expirySessionId + "/close", {
+    method: "POST", headers: expiryHeaders
+  });
+  await expiryCloseStarted;
+  await new Promise(resolve => setTimeout(resolve, 2_200)); // the TTL sweep now contends for the close transaction lock
+
+  const lifecyclePool = new Pool({ connectionString: process.env.LIXH_BROWSER_DATABASE_URL });
+  try {
+    const stateWhileCloseOwnsLock = await lifecyclePool.query(
+      "SELECT lifecycle_state FROM browser_session_ownership WHERE worker_session_id = $1",
+      [expirySessionId]
+    );
+    assert.equal(stateWhileCloseOwnsLock.rows[0]?.lifecycle_state, "active",
+      "TTL must not transition a session while its explicit close is in progress");
+
+    releaseExpiryClose();
+    const expiryCloseResponse = await expiryCloseRequest;
+    closeGate = null;
+    assert.equal(expiryCloseResponse.status, 200);
+    await new Promise(resolve => setTimeout(resolve, 2_200)); // allow the queued TTL sweep to finish
+    const finalLifecycle = await lifecyclePool.query(
+      "SELECT lifecycle_state FROM browser_session_ownership WHERE worker_session_id = $1",
+      [expirySessionId]
+    );
+    assert.equal(finalLifecycle.rows[0]?.lifecycle_state, "closed",
+      "the user's explicit close must win over a concurrently queued TTL sweep");
+    assert.equal(workerClosedSessions.has(expirySessionId), true);
+  } finally {
+    releaseExpiryClose();
+    closeGate = null;
+    await lifecyclePool.end();
+  }
 });
