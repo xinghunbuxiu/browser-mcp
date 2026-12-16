@@ -130,7 +130,7 @@ export default function App() {
     }).catch(() => setAuthenticated(false));
   }, []);
   async function login(e: FormEvent) { e.preventDefault(); await run(async () => { await request("/auth/login", { method: "POST", body: JSON.stringify({ username, password }) }); setPassword(""); if (authorizationReturnTo) { window.location.replace(authorizationReturnTo); return; } setAuthenticated(true); await refreshArchives(1); setNotice("登录成功"); }); }
-  async function logout() { await run(async () => { await request("/auth/logout", { method: "POST" }); setAuthenticated(false); setSessionId(""); setEvents([]); setDiagnostics([]); setTabs([]); setArchives([]); setTraceManifest(null); }); }
+  async function logout() { await run(async () => { await request("/auth/logout", { method: "POST" }); setAuthenticated(false); setSessionId(""); setEvents([]); setDiagnostics([]); setTabs([]); setArchives([]); setTraceManifest(null); setFocusedTraceDiagnostic(null); setSelectedScreenshot(null); setShowScreenshotGallery(false); }); }
   async function run(task: () => Promise<void>) { setBusy(true); setNotice(""); try { await task(); } catch (e) { setNotice(e instanceof Error ? e.message : "操作失败"); } finally { setBusy(false); } }
   async function refreshArchives(page = 1) {
     setArchivesLoading(true);
@@ -147,7 +147,12 @@ export default function App() {
     await run(async () => {
       const result = await request(`/sessions/${id}/artifacts`);
       setTraceManifest(result.manifest || null);
+      setTraceSearch("");
+      setTraceEventFilter("all");
+      setTraceDiagnosticFilter("all");
       setFocusedTraceDiagnostic(null);
+      setSelectedScreenshot(null);
+      setShowScreenshotGallery(false);
       setNotice("已打开历史操作追踪");
     });
   }
@@ -155,12 +160,12 @@ export default function App() {
     if (!window.confirm("删除这份历史追踪？删除后无法恢复，原会话记录仍会保留。")) return;
     await run(async () => {
       await request(`/archives/${id}`, { method: "DELETE" });
-      if (traceManifest?.sessionId === id) { setTraceManifest(null); setFocusedTraceDiagnostic(null); }
+      if (traceManifest?.sessionId === id) { setTraceManifest(null); setFocusedTraceDiagnostic(null); setSelectedScreenshot(null); setShowScreenshotGallery(false); }
       await refreshArchives(archivePage);
       setNotice("历史归档已删除");
     });
   }
-  async function createSession() { await run(async () => { const r = await request("/sessions", { method: "POST", body: JSON.stringify({ profile }) }); setSessionId(r.session?.sessionId || ""); setCurrentUrl(""); setEvents([]); setDiagnostics([]); setTraceManifest(null); setFocusedTraceDiagnostic(null); setNotice("会话已创建"); }); }
+  async function createSession() { await run(async () => { const r = await request("/sessions", { method: "POST", body: JSON.stringify({ profile }) }); setSessionId(r.session?.sessionId || ""); setCurrentUrl(""); setEvents([]); setDiagnostics([]); setTraceManifest(null); setFocusedTraceDiagnostic(null); setSelectedScreenshot(null); setShowScreenshotGallery(false); setNotice("会话已创建"); }); }
   async function navigate() { if (!sessionId) return setNotice("请先创建会话"); await run(async () => { await request(`/sessions/${sessionId}`, { method: "POST", body: JSON.stringify({ url: address }) }); setCurrentUrl(address); await refreshEvents(); await refreshDiagnostics(); }); }
   async function historyNavigate(direction: "back" | "forward") {
     if (!sessionId) return;
@@ -194,6 +199,8 @@ export default function App() {
       setDiagnostics([]);
       setTabs([]);
       setFocusedTraceDiagnostic(null);
+      setSelectedScreenshot(null);
+      setShowScreenshotGallery(false);
       try {
         const archived = await request(`/sessions/${closedId}/artifacts`);
         setTraceManifest(archived.manifest || null);
