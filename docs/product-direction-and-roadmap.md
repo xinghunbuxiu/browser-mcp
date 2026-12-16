@@ -1,0 +1,77 @@
+# Lixh Browser product direction and staged roadmap
+
+Status: self-use first; preserve a path to commercialization without implementing commercial operations prematurely.
+
+## Product decision
+
+Lixh Browser is currently a personal browser execution platform for use by its owner. The immediate success criterion is that the owner can reliably connect an AI client, create an isolated browser session, navigate real websites, understand pages, perform validated actions, inspect failures and close/archive sessions.
+
+Commercialization is a possible future direction, not a current delivery requirement.
+
+## Product principles
+
+1. Self-use first: prioritize the owner's real workflows and operational reliability.
+2. Keep component boundaries: MCP is protocol adaptation; Gateway is identity/policy; Runtime owns browser processes; Egress owns outbound policy; Console is the operator interface.
+3. Preserve security boundaries from the beginning: OAuth, scopes, owner checks, lifecycle validation and restricted egress remain mandatory even for one user.
+4. Do not build premature SaaS features: no billing, plans, tenant administration, vendor runtime adapters or public signup in the current phase.
+5. Keep future extension possible: avoid hard-coded single-user assumptions in core ownership and authorization models, but do not introduce speculative abstraction layers.
+6. Complete modules end-to-end: design, implementation, documentation and consolidated acceptance before moving to the next capability.
+7. Passing CI is not production readiness. Public exposure requires separate deployment, security and operational acceptance.
+
+## Delivery stages
+
+### Stage 0 — Current foundation and repository integrity
+- Keep one mainline workflow and finish each change on main.
+- Keep CI covering MCP, Runtime, Gateway, Console build and full Compose E2E.
+- Maintain architecture/security docs and explicitly record limitations.
+- Do not deploy publicly as part of routine development.
+Exit criteria: reproducible full CI, clear service boundaries, no false claims about deployment readiness.
+
+### Stage 1 — Daily-use browser reliability
+- Validate session create/use/close flows from both MCP and Console.
+- Improve navigation, tabs, page loading, action timeout behavior and error reporting.
+- Make state transitions and user feedback consistent.
+- Exercise long-running sessions, Runtime restart/lost sessions, tab churn and concurrent close/action behavior.
+- Add tests at module boundaries rather than repeatedly testing every line-level edit.
+Exit criteria: repeated real-world self-use workflows complete without stale UI state, orphaned contexts or ambiguous failures.
+
+### Stage 2 — Page understanding and interaction quality
+- Improve accessibility snapshots and semantic element references.
+- Handle stale references and dynamic page changes predictably.
+- Add bounded extraction of visible page content and structured page metadata.
+- Preserve input secrecy: do not include passwords, OTPs or current form values in snapshots, diagnostics or archives by default.
+- Keep arbitrary model-supplied JavaScript disabled.
+Exit criteria: an AI client can inspect common pages, identify controls, perform validated actions and explain failures using evidence.
+
+### Stage 3 — Personal profile and session persistence
+This is a separately designed security feature, not an automatic cookie dump.
+Before implementation, specify explicit user opt-in; encryption at rest and key rotation; strict owner/profile isolation; secrets never returned through ordinary MCP tools or Console APIs; granular profile scopes; expiration, revocation and deletion semantics; backup/restore and crash-recovery behavior; and warnings for sensitive browser state.
+Exit criteria: profile lifecycle and threat model are documented and tested before any credential-bearing state is persisted.
+
+### Stage 4 — Trace and operations maturity
+- Improve archive search, filtering, export and retention management.
+- Keep operation-to-diagnostic links evidence-based and visibly heuristic.
+- Add operational health, resource usage and capacity visibility.
+- Add controlled DNS rebinding tests and review public-ingress assumptions before untrusted exposure.
+- Add backup/restore drills and secret rotation procedures.
+Exit criteria: failures can be investigated, resource limits are visible and operational recovery is repeatable.
+
+### Stage 5 — Optional capability modules
+Only after the core is dependable, consider separately scoped modules: web page extraction; web search; multi-step task orchestration; and goal-driven Agent execution.
+These must consume existing Gateway-authorized browser capabilities. They must not bypass ownership, scopes, egress controls or evidence capture, and they should not be embedded into the Browser Runtime.
+
+## Commercialization boundary
+
+If Lixh is later offered to other users, add commercial controls as a separate product layer: organization/workspace membership and delegated administration; per-user and per-workspace quotas; usage metering and billing; tenant-level retention and data export; operational support and abuse controls; deployment and capacity isolation choices.
+
+Do not implement these now. The existing owner identity and scope model should remain the authorization foundation, with organization membership introduced only when there is a concrete multi-user requirement.
+
+## Current known gaps
+- Runtime BrowserContexts are in memory and are lost on Runtime restart.
+- Durable browser profiles and session restoration are not implemented.
+- There is no general-purpose web search or extraction product.
+- There is no autonomous goal-execution agent.
+- Runtime routing currently assumes one configured worker endpoint.
+- BrowserContext isolation is not an OS-level exploit sandbox.
+- Dedicated controlled DNS rebinding testing remains outstanding.
+- CI validates the isolated test stack, not a deployed production service.
