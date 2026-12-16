@@ -211,7 +211,7 @@ test("tab creation registration and active-tab fallback remain deterministic", {
 
 
 test("a crashed last tab is replaced with a clean usable tab", { timeout: 60_000 }, async () => {
-  if (process.platform === "linux") await writeFile("/proc/self/coredump_filter", "0\\n");
+  if (process.platform === "linux") await writeFile("/proc/self/coredump_filter", "0\n");
   const validator = async input => ({ ok: true, url: new URL(input) });
   let capturedContext;
   const contextFactory = async (browser, profile) => {
