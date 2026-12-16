@@ -259,9 +259,14 @@ test("a crashed last tab is replaced with a clean usable tab", { timeout: 60_000
     assert.equal(tabs.length, 1, "the session should recover one replacement tab");
     assert.notEqual(tabs[0].tabId, original.tabId);
     assert.equal(tabs[0].active, true);
-    assert.equal(tabs[0].url, "about:blank");
+    // Chromium can briefly report an internal "nullblank" URL after a
+    // renderer crash. Validate the replacement by exercising real page
+    // operations rather than asserting a browser-internal URL string.
     const action = await manager.executeAction(session.sessionId, { type: "wait", selector: "body" });
     assert.equal(action.outcome, "success", "the replacement tab must accept browser operations");
+    const navigation = await manager.navigate(session.sessionId, fixtureUrl);
+    assert.equal(navigation.outcome, "success", "the replacement tab must navigate after recovery");
+    assert.equal(navigation.url, new URL(fixtureUrl).origin + new URL(fixtureUrl).pathname);
   } finally {
     if (session) await manager.close(session.sessionId);
     await manager.shutdown();
