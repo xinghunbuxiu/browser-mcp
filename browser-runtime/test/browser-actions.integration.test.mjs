@@ -531,3 +531,56 @@ test("a crashed Chromium tab is removed and another tab remains usable", { timeo
     await manager.shutdown();
   }
 });
+
+test("tab churn and bounded action timeouts leave the session usable", { timeout: 120_000 }, async () => {
+  const testOnlyValidator = async input => ({ ok: true, url: new URL(input) });
+  const manager = new SessionManager(testOnlyValidator);
+  let session;
+  try {
+    session = await manager.create("android");
+    const original = (await manager.listTabs(session.sessionId))[0];
+    assert.ok(original);
+
+    const initialSnapshot = await manager.accessibilitySnapshot(session.sessionId);
+    for (let cycle = 0; cycle < 12; cycle += 1) {
+      const created = await manager.createTab(session.sessionId);
+      let tabs = await manager.listTabs(session.sessionId);
+      assert.equal(tabs.length, 2, `tab cycle ${cycle + 1} must register exactly one new page`);
+      assert.equal(tabs.find(tab => tab.tabId === created.tabId)?.active, true);
+      await manager.closeTab(session.sessionId, created.tabId);
+      tabs = await manager.listTabs(session.sessionId);
+      assert.equal(tabs.length, 1, `tab cycle ${cycle + 1} must release the closed page`);
+      assert.equal(tabs[0].tabId, original.tabId);
+      assert.equal(tabs[0].active, true, `tab cycle ${cycle + 1} must restore the surviving active page`);
+    }
+
+    await assert.rejects(
+      manager.executeAction(session.sessionId, {
+        type: "click_ref",
+        ref_id: initialSnapshot.references[0]?.id ?? "missing-reference",
+        snapshot_id: initialSnapshot.snapshotId
+      }),
+      /stale element reference/,
+      "closing and recreating tabs must not leave an old element reference usable"
+    );
+
+    await manager.navigate(session.sessionId, fixtureUrl);
+    const started = Date.now();
+    const timedOut = await manager.executeAction(session.sessionId, {
+      type: "wait", selector: "#element-that-never-exists", timeoutMs: 250
+    });
+    assert.equal(timedOut.outcome, "failed");
+    assert.equal(timedOut.failureContext?.stage, "visible");
+    assert.equal(timedOut.failureContext?.errorName, "TimeoutError");
+    assert.ok(Date.now() - started < 5_000, "a bounded action timeout must not stall the browser session");
+    assert.ok(!timedOut.error?.includes("element-that-never-exists"),
+      "failure details must not echo page selectors or content");
+
+    const recovered = await manager.executeAction(session.sessionId, { type: "wait", selector: "#result" });
+    assert.equal(recovered.outcome, "success", "the session must remain usable after a timed-out action");
+    assert.equal((await manager.listTabs(session.sessionId)).length, 1);
+  } finally {
+    if (session) await manager.close(session.sessionId);
+    await manager.shutdown();
+  }
+});
