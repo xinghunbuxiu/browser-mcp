@@ -44,6 +44,8 @@ function forwardQuery(packet, remote) {
         response.readUInt16BE(0) !== packet.readUInt16BE(0) ||
         (response.readUInt16BE(2) & 0x8000) === 0) return;
     forwardedResponses += 1;
+    const rcode = response.readUInt16BE(2) & 0x000f;
+    if (rcode !== 0) process.stderr.write(`DNS upstream returned rcode=${rcode} from ${upstream}\\n`);
     finish(() => dns.send(response, remote.port, remote.address));
   });
   upstreamSocket.on("error", error => {
