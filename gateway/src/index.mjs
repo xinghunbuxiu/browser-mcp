@@ -242,17 +242,38 @@ async function expireBrowserSessions() {
   if (sessionCleanupRunning) return;
   sessionCleanupRunning = true;
   try {
-    const databaseClock = await database.pool.query("SELECT now() AS now");
-    const cutoffs = sessionExpiryCutoffs(databaseClock.rows[0].now, sessionPolicy);
-    const expired = await database.pool.query(
-      `UPDATE browser_session_ownership
-       SET lifecycle_state = 'expired', expired_at = COALESCE(expired_at, now())
-       WHERE lifecycle_state = 'active'
-         AND (last_activity_at <= $1::timestamptz OR created_at <= $2::timestamptz)
-       RETURNING worker_session_id`,
-      [cutoffs.idleCutoff, cutoffs.absoluteCutoff]
-    );
+    // Serialize the active -> expired transition with inventory and explicit
+    // close. Otherwise a close already in progress can be overwritten as
+    // expired, hiding its trace archive and misreporting the final lifecycle.
+    let expiryClient;
+    let expired;
+    try {
+      expiryClient = await database.pool.connect();
+      await expiryClient.query("BEGIN");
+      await expiryClient.query(
+        "SELECT pg_advisory_xact_lock(hashtextextended($1, 0))",
+        ["lixh-browser-runtime-inventory"]
+      );
+      const databaseClock = await expiryClient.query("SELECT now() AS now");
+      const cutoffs = sessionExpiryCutoffs(databaseClock.rows[0].now, sessionPolicy);
+      expired = await expiryClient.query(
+        `UPDATE browser_session_ownership
+         SET lifecycle_state = 'expired', expired_at = COALESCE(expired_at, now())
+         WHERE lifecycle_state = 'active'
+           AND (last_activity_at <= $1::timestamptz OR created_at <= $2::timestamptz)
+         RETURNING worker_session_id`,
+        [cutoffs.idleCutoff, cutoffs.absoluteCutoff]
+      );
+      await expiryClient.query("COMMIT");
+    } catch (error) {
+      if (expiryClient) await expiryClient.query("ROLLBACK").catch(() => undefined);
+      throw error;
+    } finally {
+      expiryClient?.release();
+    }
     for (const row of expired.rows) screenshotLastCapture.delete(row.worker_session_id);
+    // Runtime cleanup deliberately runs after releasing the global lifecycle
+    // lock. The durable expired claim prevents duplicate cleanup workers.
     const pending = await database.pool.query(
       `WITH candidates AS (
          SELECT worker_session_id FROM browser_session_ownership

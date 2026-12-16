@@ -81,6 +81,7 @@ Implemented:
 - Successful browser operations and screenshots refresh `last_activity_at`.
 - Gateway enforces configurable idle and absolute TTLs. Expired rows are atomically claimed before Runtime cleanup; transient cleanup failures are retried.
 - Gateway serializes session creation per user with a PostgreSQL advisory transaction lock and enforces a configurable active-session limit.
+- Runtime inventory reconciliation, session creation, explicit session close, and the active-to-expired TTL transition share a global PostgreSQL advisory transaction lock. Expired Runtime cleanup runs after releasing that lock, using durable cleanup claims and retry timestamps.
 - Runtime active-session and per-session tab capacities are configurable through environment variables.
 - Console startup restores only an `active` session and explains when a prior session was lost.
 
