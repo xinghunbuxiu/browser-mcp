@@ -648,3 +648,65 @@ test("navigation timeout blocks page commands until a later navigation succeeds"
     await new Promise(resolve => slowServer.close(resolve));
   }
 });
+
+
+test("an externally closed BrowserContext is removed from Runtime inventory and finalized", { timeout: 120_000 }, async () => {
+  const validator = async input => ({ ok: true, url: new URL(input) });
+  const manager = new SessionManager(validator);
+  let session;
+  try {
+    session = await manager.create("android");
+    const context = manager.sessions.get(session.sessionId).context;
+    await context.close();
+
+    assert.equal(manager.get(session.sessionId), undefined,
+      "a context closed outside SessionManager must not remain visible as a live session");
+    assert.deepEqual(manager.listSessions(), []);
+    let manifest;
+    for (let attempt = 0; attempt < 40; attempt += 1) {
+      manifest = await manager.readArtifactManifest(session.sessionId);
+      if (manifest) break;
+      await new Promise(resolve => setTimeout(resolve, 50));
+    }
+    assert.ok(manifest, "unexpected context closure must still finalize a diagnostic archive");
+    assert.equal(manifest.sessionId, session.sessionId);
+    assert.equal(manifest.traceAvailable, false,
+      "a trace cannot be guaranteed after the BrowserContext was externally closed");
+  } finally {
+    if (session) await manager.close(session.sessionId).catch(() => undefined);
+    await manager.shutdown();
+  }
+});
+
+
+test("browser process disconnection removes and finalizes every owned session", { timeout: 120_000 }, async () => {
+  const validator = async input => ({ ok: true, url: new URL(input) });
+  const manager = new SessionManager(validator);
+  let first;
+  let second;
+  try {
+    first = await manager.create("android");
+    second = await manager.create("android");
+    const browser = manager.sessions.get(first.sessionId).browser;
+    assert.equal(manager.sessions.get(second.sessionId).browser, browser,
+      "sessions using the same engine share one managed Browser process");
+
+    await browser.close();
+    assert.deepEqual(manager.listSessions(), [],
+      "a disconnected Browser must not leave sessions in the Runtime inventory");
+
+    for (const session of [first, second]) {
+      let manifest;
+      for (let attempt = 0; attempt < 40; attempt += 1) {
+        manifest = await manager.readArtifactManifest(session.sessionId);
+        if (manifest) break;
+        await new Promise(resolve => setTimeout(resolve, 50));
+      }
+      assert.ok(manifest, "each disconnected session must receive a final diagnostic archive");
+      assert.equal(manifest.sessionId, session.sessionId);
+      assert.equal(manifest.traceAvailable, false);
+    }
+  } finally {
+    await manager.shutdown();
+  }
+});

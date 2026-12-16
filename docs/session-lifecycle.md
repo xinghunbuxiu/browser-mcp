@@ -91,3 +91,14 @@ Not implemented yet:
 - Durable browser profile storage or BrowserContext recovery. A Runtime restart still loses all live contexts.
 - A Console history view for closed/expired/lost sessions beyond the startup notice.
 The lifecycle implementation is a safe loss-detection and resource-expiry baseline, not BrowserContext persistence or a production-readiness claim.
+
+
+## Unexpected Runtime browser loss
+
+The Runtime treats an externally closed BrowserContext or a disconnected shared Browser process as loss of execution state, not a successful user close.
+
+- A BrowserContext `close` event triggers session finalization unless SessionManager initiated the close.
+- A Browser `disconnected` event finalizes every session owned by that Browser and removes the dead Browser promise so a later session can launch a fresh process.
+- Lost execution sessions are removed from Runtime inventory immediately; Gateway reconciliation then records them as `lost`.
+- Runtime attempts to persist the available timeline and diagnostics. A Playwright trace is not promised after the Browser process has disconnected or the context has already closed.
+- Finalization waits for operations already admitted by SessionManager before writing the archive.

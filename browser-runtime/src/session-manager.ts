@@ -360,6 +360,14 @@ export class SessionManager {
       this.sessions.set(sessionId, {
         ...summary, browser, context, pages, pageIds, activePageId, registerPage, artifactDirectory, events: [], diagnostics, sequence: 0, closing: false, activeOperations: 0, pendingTabs: 0, documentVersions, elementReferences, snapshotIds, navigationUncertainTabs, pageCommandTail: Promise.resolve()
       });
+      context.on("close", () => {
+        const active = this.sessions.get(sessionId);
+        if (active && !active.closing) {
+          // An externally closed BrowserContext is no longer executable. Finalize
+          // its diagnostics and artifacts, and remove it from Runtime inventory.
+          void this.close(sessionId).catch(() => undefined);
+        }
+      });
       return summary;
     } catch (error) {
       // A failed create must not leave a live context, trace recorder or partial
@@ -839,6 +847,7 @@ export class SessionManager {
       const tracePath = resolve(session.artifactDirectory, "trace.zip");
       let traceStored = false;
       try {
+        if (!session.browser.isConnected()) throw new Error("browser disconnected before trace finalization");
         await session.context.tracing.stop({ path: tracePath });
         traceStored = true;
       } catch {
@@ -975,9 +984,22 @@ export class SessionManager {
     const pending = (engine === "chromium" ? chromium : webkit).launch({
       headless: true,
       ...(proxyServer ? { proxy: { server: proxyServer } } : {})
+    }).then(browser => {
+      browser.on("disconnected", () => {
+        if (this.browserPromises.get(engine) === pending) this.browserPromises.delete(engine);
+        const affected = [...this.sessions.values()]
+          .filter(session => session.browser === browser)
+          .map(session => session.sessionId);
+        for (const sessionId of affected) {
+          void this.close(sessionId).catch(() => undefined);
+        }
+      });
+      return browser;
     });
     this.browserPromises.set(engine, pending);
-    pending.catch(() => this.browserPromises.delete(engine));
+    pending.catch(() => {
+      if (this.browserPromises.get(engine) === pending) this.browserPromises.delete(engine);
+    });
     return pending;
   }
 }
