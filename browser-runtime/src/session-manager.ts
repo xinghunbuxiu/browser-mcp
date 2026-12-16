@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { mkdir, readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
+import { mkdir, readFile, readdir, rm, stat, statfs, writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { chromium, devices, webkit, type Browser, type BrowserContext, type Page, type Request } from "playwright";
 import { validateExternalUrl } from "./safe-url.js";
@@ -144,6 +144,7 @@ export class SessionManager {
   private pendingCreates = 0;
   private pendingCloses = 0;
   private browserPromises = new Map<"chromium" | "webkit", Promise<Browser>>();
+  private readonly browsers = new Map<"chromium" | "webkit", Browser>();
 
   constructor(
     private readonly urlValidator: typeof validateExternalUrl = validateExternalUrl,
@@ -444,6 +445,31 @@ export class SessionManager {
     } finally {
       this.pendingCreates -= 1;
     }
+  }
+
+  async runtimeSnapshot(workerInstanceId: string, startedAt: string): Promise<Record<string, unknown>> {
+    const sessions = [...this.sessions.values()];
+    const engines = ["chromium", "webkit"] as const;
+    const browserEngines = Object.fromEntries(engines.map(engine => {
+      const browser = this.browsers.get(engine);
+      return [engine, { state: browser?.isConnected() ? "connected" : this.browserPromises.has(engine) ? "starting" : "stopped", version: browser?.isConnected() ? browser.version() : null }];
+    }));
+    let filesystem: Record<string, number> | null = null;
+    try { const usage = await statfs(this.artifactRoot); const blockSize = Number(usage.bsize); filesystem = { totalBytes: Number(usage.blocks) * blockSize, availableBytes: Number(usage.bavail) * blockSize, usedBytes: (Number(usage.blocks) - Number(usage.bfree)) * blockSize }; }
+    catch { /* Artifact volume may not exist until first use. */ }
+    const memory = process.memoryUsage();
+    return {
+      schemaVersion: 1, sampledAt: new Date().toISOString(), workerInstanceId,
+      process: { pid: process.pid, nodeVersion: process.version, startedAt, uptimeSeconds: Math.floor(process.uptime()), memoryBytes: { rss: memory.rss, heapUsed: memory.heapUsed, heapTotal: memory.heapTotal, external: memory.external, arrayBuffers: memory.arrayBuffers } },
+      browsers: browserEngines,
+      capacity: { maximumSessions: MAX_ACTIVE_SESSIONS, activeSessions: sessions.length, pendingCreates: this.pendingCreates, pendingCloses: this.pendingCloses, availableSessionSlots: Math.max(0, MAX_ACTIVE_SESSIONS - sessions.length - this.pendingCreates - this.pendingCloses) },
+      contexts: sessions.length,
+      tabs: { active: sessions.reduce((total, session) => total + session.pages.size, 0), pendingCreations: sessions.reduce((total, session) => total + session.pendingTabs, 0), maximumPerSession: MAX_TABS_PER_SESSION },
+      operations: { active: sessions.reduce((total, session) => total + session.activeOperations, 0) },
+      tracing: { recordingSessions: sessions.filter(session => session.traceRecording).length, truncatedSessions: sessions.filter(session => session.traceTruncated).length, maximumEventsPerSession: MAX_TRACE_EVENTS, maximumArchiveBytes: MAX_TRACE_ARCHIVE_BYTES },
+      screenshots: { retainedInActiveSessions: sessions.reduce((total, session) => total + session.screenshots.length, 0), maximumPerSession: MAX_SESSION_SCREENSHOTS },
+      artifactFilesystem: filesystem
+    };
   }
 
   listSessions(): SessionSummary[] {
@@ -1012,6 +1038,7 @@ export class SessionManager {
       result.status === "fulfilled" ? [result.value.close().catch(() => undefined)] : []
     ));
     this.browserPromises.clear();
+    this.browsers.clear();
   }
 
   private getBrowser(engine: "chromium" | "webkit"): Promise<Browser> {
@@ -1025,7 +1052,9 @@ export class SessionManager {
       headless: true,
       ...(proxyServer ? { proxy: { server: proxyServer } } : {})
     }).then(browser => {
+      this.browsers.set(engine, browser);
       browser.on("disconnected", () => {
+        if (this.browsers.get(engine) === browser) this.browsers.delete(engine);
         if (this.browserPromises.get(engine) === pending) this.browserPromises.delete(engine);
         const affected = [...this.sessions.values()]
           .filter(session => session.browser === browser)

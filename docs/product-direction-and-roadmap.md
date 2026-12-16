@@ -56,6 +56,8 @@ Before implementation, specify explicit user opt-in; encryption at rest and key 
 Exit criteria: profile lifecycle and threat model are documented and tested before any credential-bearing state is persisted.
 
 ### Stage 4 — Trace and operations maturity
+- Runtime liveness/readiness endpoints and authenticated runtime resource snapshots.
+- Console visibility for Browser engines, sessions/contexts/tabs, active operations, process memory and artifact-volume capacity.
 - Improve archive search, filtering, export and retention management.
 - Keep operation-to-diagnostic links evidence-based and visibly heuristic.
 - Add operational health, resource usage and capacity visibility.

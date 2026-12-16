@@ -337,7 +337,7 @@ cleanupInterval.unref();
 
 const server = createServer(async (req, res) => {
   const url = new URL(req.url ?? "/", `http://${req.headers.host ?? "localhost"}`);
-  if (req.method === "GET" && url.pathname === "/health") return json(res, 200, { ok: true, service: "lixh-browser-gateway" });
+  if (req.method === "GET" && (url.pathname === "/health" || url.pathname === "/healthz")) return json(res, 200, { ok: true, service: "lixh-browser-gateway" });
 
   if (req.method === "POST" && url.pathname === "/api/auth/login") {
     if (!sameOrigin(req)) return json(res, 403, { error: "origin check failed" });
@@ -471,6 +471,11 @@ const server = createServer(async (req, res) => {
     return res.end();
   }
   if (!user) return json(res, 401, { error: "authentication required" });
+  if (req.method === "GET" && url.pathname === "/api/lixh-browser/runtime") {
+    if (user.role !== "admin" || user.authType === "oauth") return json(res, 403, { error: "administrator access required" });
+    try { const result = await callWorker("/v1/diagnostics/runtime", "GET"); return json(res, result.status, result.data); }
+    catch (error) { return json(res, 502, { error: error instanceof Error ? error.message : "Runtime diagnostics unavailable" }); }
+  }
   if (req.method === "GET" && url.pathname === "/oauth/authorize") {
     try {
       const clientId = url.searchParams.get("client_id") ?? "";

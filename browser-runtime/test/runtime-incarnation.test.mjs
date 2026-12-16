@@ -32,6 +32,18 @@ async function startWorker(port) {
           headers: { authorization: "Bearer runtime-test-token" }
         });
         assert.equal(inventory.status, 200);
+        const ready = await fetch(base + "/readyz");
+        assert.equal(ready.status, 200);
+        assert.equal((await ready.json()).ready, true);
+        assert.equal((await fetch(base + "/v1/diagnostics/runtime")).status, 401);
+        const diagnostics = await fetch(base + "/v1/diagnostics/runtime", { headers: { authorization: "Bearer runtime-test-token" } });
+        assert.equal(diagnostics.status, 200);
+        const snapshot = await diagnostics.json();
+        assert.equal(snapshot.workerInstanceId, (await inventory.json()).workerInstanceId);
+        assert.equal(snapshot.capacity.activeSessions, 0);
+        assert.equal(snapshot.contexts, 0);
+        assert.equal(snapshot.tabs.active, 0);
+        assert.ok(snapshot.process.memoryBytes.rss > 0);
         return { child, inventory: await inventory.json() };
       }
     } catch (error) { lastError = error; }

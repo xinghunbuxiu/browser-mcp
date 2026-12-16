@@ -9,6 +9,7 @@ const artifactCleanupInterval = setInterval(() => {
 }, 15 * 60 * 1000);
 artifactCleanupInterval.unref();
 const workerInstanceId = randomUUID();
+const runtimeStartedAt = new Date().toISOString();
 const token = process.env.LIXH_BROWSER_WORKER_TOKEN;
 const port = Number(process.env.PORT ?? 4318);
 const host = process.env.LIXH_BROWSER_WORKER_HOST ?? "127.0.0.1";
@@ -63,12 +64,22 @@ async function readJson(req: IncomingMessage): Promise<unknown> {
 
 const server = createServer(async (req, res) => {
   const url = new URL(req.url ?? "/", "http://worker.local");
-  if (req.method === "GET" && url.pathname === "/health") {
-    send(res, 200, { ok: true, service: "lixh-browser-worker", node: process.version });
+  if (req.method === "GET" && (url.pathname === "/health" || url.pathname === "/healthz")) {
+    send(res, 200, { ok: true, service: "lixh-browser-worker", node: process.version, workerInstanceId, startedAt: runtimeStartedAt, uptimeSeconds: Math.floor(process.uptime()) });
+    return;
+  }
+  if (req.method === "GET" && url.pathname === "/readyz") {
+    const ready = Boolean(token);
+    send(res, ready ? 200 : 503, { ready, service: "lixh-browser-worker", ...(ready ? {} : { reason: "worker token is not configured" }) });
     return;
   }
   if (!authorized(req)) {
     send(res, token ? 401 : 503, { error: token ? "unauthorized" : "worker token is not configured" });
+    return;
+  }
+
+  if (req.method === "GET" && url.pathname === "/v1/diagnostics/runtime") {
+    send(res, 200, await manager.runtimeSnapshot(workerInstanceId, runtimeStartedAt));
     return;
   }
 
