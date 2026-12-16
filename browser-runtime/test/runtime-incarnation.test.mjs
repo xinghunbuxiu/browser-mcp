@@ -39,12 +39,13 @@ async function startWorker(port) {
         const diagnostics = await fetch(base + "/v1/diagnostics/runtime", { headers: { authorization: "Bearer runtime-test-token" } });
         assert.equal(diagnostics.status, 200);
         const snapshot = await diagnostics.json();
-        assert.equal(snapshot.workerInstanceId, (await inventory.json()).workerInstanceId);
+        const inventoryData = await inventory.json();
+        assert.equal(snapshot.workerInstanceId, inventoryData.workerInstanceId);
         assert.equal(snapshot.capacity.activeSessions, 0);
         assert.equal(snapshot.contexts, 0);
         assert.equal(snapshot.tabs.active, 0);
         assert.ok(snapshot.process.memoryBytes.rss > 0);
-        return { child, inventory: await inventory.json() };
+        return { child, inventory: inventoryData };
       }
     } catch (error) { lastError = error; }
     await new Promise(resolve => setTimeout(resolve, 100));

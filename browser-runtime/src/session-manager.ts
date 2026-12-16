@@ -455,6 +455,15 @@ export class SessionManager {
       return [engine, { state: browser?.isConnected() ? "connected" : this.browserPromises.has(engine) ? "starting" : "stopped", version: browser?.isConnected() ? browser.version() : null }];
     }));
     let filesystem: Record<string, number> | null = null;
+    let containerMemory: { currentBytes: number; limitBytes: number | null; availableBytes: number | null } | null = null;
+    try {
+      const [currentRaw, limitRaw] = await Promise.all([readFile("/sys/fs/cgroup/memory.current", "utf8"), readFile("/sys/fs/cgroup/memory.max", "utf8")]);
+      const currentBytes = Number(currentRaw.trim());
+      const limitBytes = limitRaw.trim() === "max" ? null : Number(limitRaw.trim());
+      if (Number.isFinite(currentBytes) && currentBytes >= 0 && (limitBytes === null || (Number.isFinite(limitBytes) && limitBytes > 0))) {
+        containerMemory = { currentBytes, limitBytes, availableBytes: limitBytes === null ? null : Math.max(0, limitBytes - currentBytes) };
+      }
+    } catch { /* cgroup v2 metrics are optional outside Linux containers. */ }
     try { const usage = await statfs(this.artifactRoot); const blockSize = Number(usage.bsize); filesystem = { totalBytes: Number(usage.blocks) * blockSize, availableBytes: Number(usage.bavail) * blockSize, usedBytes: (Number(usage.blocks) - Number(usage.bfree)) * blockSize }; }
     catch { /* Artifact volume may not exist until first use. */ }
     const memory = process.memoryUsage();
@@ -468,7 +477,8 @@ export class SessionManager {
       operations: { active: sessions.reduce((total, session) => total + session.activeOperations, 0) },
       tracing: { recordingSessions: sessions.filter(session => session.traceRecording).length, truncatedSessions: sessions.filter(session => session.traceTruncated).length, maximumEventsPerSession: MAX_TRACE_EVENTS, maximumArchiveBytes: MAX_TRACE_ARCHIVE_BYTES },
       screenshots: { retainedInActiveSessions: sessions.reduce((total, session) => total + session.screenshots.length, 0), maximumPerSession: MAX_SESSION_SCREENSHOTS },
-      artifactFilesystem: filesystem
+      artifactFilesystem: filesystem,
+      containerMemory
     };
   }
 

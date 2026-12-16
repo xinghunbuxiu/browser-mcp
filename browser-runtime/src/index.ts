@@ -69,8 +69,8 @@ const server = createServer(async (req, res) => {
     return;
   }
   if (req.method === "GET" && url.pathname === "/readyz") {
-    const ready = Boolean(token);
-    send(res, ready ? 200 : 503, { ready, service: "lixh-browser-worker", ...(ready ? {} : { reason: "worker token is not configured" }) });
+    const ready = Boolean(token) && (process.env.NODE_ENV !== "production" || Boolean(process.env.LIXH_BROWSER_EGRESS_PROXY));
+    send(res, ready ? 200 : 503, { ready, service: "lixh-browser-worker", ...(ready ? {} : { reason: !token ? "worker token is not configured" : "production Egress proxy is not configured" }) });
     return;
   }
   if (!authorized(req)) {
