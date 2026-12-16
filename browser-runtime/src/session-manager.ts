@@ -449,8 +449,8 @@ export class SessionManager {
     let historyResponse: Awaited<ReturnType<Page["goBack"]>> | undefined;
     try {
       historyResponse = direction === "back"
-        ? await page.goBack({ waitUntil: "domcontentloaded", timeout: NAVIGATION_TIMEOUT_MS })
-        : await page.goForward({ waitUntil: "domcontentloaded", timeout: NAVIGATION_TIMEOUT_MS });
+        ? await page.goBack({ waitUntil: "domcontentloaded", timeout: this.navigationTimeoutMs })
+        : await page.goForward({ waitUntil: "domcontentloaded", timeout: this.navigationTimeoutMs });
       if (historyResponse) session.navigationUncertainTabs.delete(tabId);
       else {
         outcome = "failed";
