@@ -376,19 +376,25 @@ export default function App() {
               <div className="trace-filter-group trace-diagnostic-filters">
                 {([["all","全部"],["errors","错误"],["console","Console"],["network","Network"]] as const).map(([value,label]) => <button key={value} className={traceDiagnosticFilter === value ? "active" : ""} onClick={() => setTraceDiagnosticFilter(value)}>{label}</button>)}
               </div>
-              {traceManifest.diagnostics.filter(item => {
-                const query = traceSearch.trim().toLowerCase();
-                const textMatch = !query || [item.type, item.level, item.message, item.failure, item.url, item.method, String(item.status ?? "")].some(value => (value || "").toLowerCase().includes(query));
-                const isError = item.type === "pageerror" || item.type === "requestfailed" || item.level === "error" || (item.status ?? 0) >= 400;
-                const isConsole = item.type === "console" || item.type === "pageerror";
-                const isNetwork = ["request","response","requestfailed"].includes(item.type);
-                const kindMatch = traceDiagnosticFilter === "all" || (traceDiagnosticFilter === "errors" ? isError : traceDiagnosticFilter === "console" ? isConsole : isNetwork);
-                return textMatch && kindMatch;
-              }).slice(-100).reverse().map(item => <div id={"trace-diagnostic-" + item.eventId} className={"trace-diagnostic" + (focusedTraceDiagnosticId === item.eventId ? " focused" : "")} key={item.eventId}>
+              {(() => {
+                const filtered = traceManifest.diagnostics.filter(item => {
+                  const query = traceSearch.trim().toLowerCase();
+                  const textMatch = !query || [item.type, item.level, item.message, item.failure, item.url, item.method, String(item.status ?? "")].some(value => (value || "").toLowerCase().includes(query));
+                  const isError = item.type === "pageerror" || item.type === "requestfailed" || item.level === "error" || (item.status ?? 0) >= 400;
+                  const isConsole = item.type === "console" || item.type === "pageerror";
+                  const isNetwork = ["request","response","requestfailed"].includes(item.type);
+                  const kindMatch = traceDiagnosticFilter === "all" || (traceDiagnosticFilter === "errors" ? isError : traceDiagnosticFilter === "console" ? isConsole : isNetwork);
+                  return textMatch && kindMatch;
+                });
+                const recent = filtered.slice(-100);
+                const focused = focusedTraceDiagnosticId ? filtered.find(item => item.eventId === focusedTraceDiagnosticId) : undefined;
+                const visible = focused && !recent.some(item => item.eventId === focused.eventId) ? [...recent, focused] : recent;
+                return visible.reverse().map(item => <div id={"trace-diagnostic-" + item.eventId} className={"trace-diagnostic" + (focusedTraceDiagnosticId === item.eventId ? " focused" : "")} key={item.eventId}>
                 <span className={item.type === "pageerror" || item.level === "error" || item.type === "requestfailed" || (item.status ?? 0) >= 400 ? "diagnostic-kind error" : "diagnostic-kind"}>{item.type.toUpperCase()}</span>
                 <small>{item.method ? item.method + " " : ""}{item.message || item.failure || item.url || "—"}{item.status ? ` · HTTP ${item.status}` : ""}</small>
                 <time>{new Date(item.occurredAt).toLocaleTimeString()}{item.durationMs === undefined ? "" : ` · ${item.durationMs} ms`}</time>
-              </div>)}
+              </div>);
+              })()}
               {!traceManifest.diagnostics.length && <div className="quiet-empty">没有捕获到诊断事件。</div>}
               {!!traceManifest.diagnostics.length && !traceManifest.diagnostics.some(item => {
                 const query = traceSearch.trim().toLowerCase();
