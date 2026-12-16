@@ -31,7 +31,9 @@ test("gateway authenticates users, proxies owned sessions and protects Worker to
   let workerInventoryStatus = 200;
   let workerSessionSequence = 0;
   let workerCreateRequests = 0;
+  let workerCloseRequests = 0;
   let inventoryGate = null;
+  let closeGate = null;
   const worker = createServer(async (req, res) => {
     assert.equal(req.headers.authorization, "Bearer worker-secret");
     const url = new URL(req.url, "http://worker");
@@ -83,7 +85,7 @@ test("gateway authenticates users, proxies owned sessions and protects Worker to
     }
     if (url.pathname.endsWith("/events")) { res.end(JSON.stringify({ events: [] })); return; }
     if (url.pathname.endsWith("/screenshot")) { res.setHeader("content-type", "image/jpeg"); res.end(Buffer.from([0xff, 0xd8, 0xff, 0xd9])); return; }
-    if (url.pathname.endsWith("/close")) { const sessionId = url.pathname.split("/")[3]; workerSessions.delete(sessionId); workerClosedSessions.add(sessionId); res.end(JSON.stringify({ closed: true, traceStored: true })); return; }
+    if (url.pathname.endsWith("/close")) { workerCloseRequests += 1; if (closeGate) { closeGate.started(); await closeGate.releasePromise; } const sessionId = url.pathname.split("/")[3]; workerSessions.delete(sessionId); workerClosedSessions.add(sessionId); res.end(JSON.stringify({ closed: true, traceStored: true })); return; }
     res.end(JSON.stringify({ event: { outcome: "success" } }));
   });
   worker.listen(workerPort, "127.0.0.1");
@@ -614,6 +616,31 @@ test("gateway authenticates users, proxies owned sessions and protects Worker to
     method: "POST", headers
   });
   assert.equal(closeRacingSession.status, 200, "the concurrency fixture must be closed before restart assertions");
+
+  // Session close must serialize with inventory reconciliation just like create.
+  let signalCloseInventoryStarted;
+  let releaseCloseInventory;
+  const closeInventoryStarted = new Promise(resolve => { signalCloseInventoryStarted = resolve; });
+  const closeInventoryRelease = new Promise(resolve => { releaseCloseInventory = resolve; });
+  inventoryGate = { started: signalCloseInventoryStarted, releasePromise: closeInventoryRelease };
+  const closeCountBeforeRace = workerCloseRequests;
+  const closeRaceInventory = fetch(base + "/api/lixh-browser/sessions", { headers });
+  await closeInventoryStarted;
+  const closeRaceRequest = fetch(base + "/api/lixh-browser/sessions/" + (await (async () => {
+    const created = await fetch(base + "/api/lixh-browser/sessions", {
+      method: "POST", headers, body: JSON.stringify({ profile: "android" })
+    });
+    assert.equal(created.status, 201);
+    return (await created.json()).session.sessionId;
+  })()) + "/close", { method: "POST", headers });
+  await new Promise(resolve => setTimeout(resolve, 100));
+  assert.equal(workerCloseRequests, closeCountBeforeRace,
+    "session close must wait while an older Runtime inventory is being reconciled");
+  releaseCloseInventory();
+  const [closeRaceInventoryResponse, closeRaceResponse] = await Promise.all([closeRaceInventory, closeRaceRequest]);
+  inventoryGate = null;
+  assert.equal(closeRaceInventoryResponse.status, 200);
+  assert.equal(closeRaceResponse.status, 200);
 
   gateway.kill("SIGTERM");
   await once(gateway, "exit");
