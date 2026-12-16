@@ -101,6 +101,14 @@ export default function App() {
   const [coordEndY, setCoordEndY] = useState("180");
   const [wheelDeltaX, setWheelDeltaX] = useState("0");
   const [wheelDeltaY, setWheelDeltaY] = useState("600");
+  function resetTraceView() {
+    setTraceSearch("");
+    setTraceEventFilter("all");
+    setTraceDiagnosticFilter("all");
+    setFocusedTraceDiagnostic(null);
+    setSelectedScreenshot(null);
+    setShowScreenshotGallery(false);
+  }
   useEffect(() => {
     if (!focusedTraceDiagnostic) return;
     document.getElementById("trace-diagnostic-" + focusedTraceDiagnostic.eventId)?.scrollIntoView({ behavior: "smooth", block: "center" });
@@ -130,7 +138,7 @@ export default function App() {
     }).catch(() => setAuthenticated(false));
   }, []);
   async function login(e: FormEvent) { e.preventDefault(); await run(async () => { await request("/auth/login", { method: "POST", body: JSON.stringify({ username, password }) }); setPassword(""); if (authorizationReturnTo) { window.location.replace(authorizationReturnTo); return; } setAuthenticated(true); await refreshArchives(1); setNotice("登录成功"); }); }
-  async function logout() { await run(async () => { await request("/auth/logout", { method: "POST" }); setAuthenticated(false); setSessionId(""); setEvents([]); setDiagnostics([]); setTabs([]); setArchives([]); setTraceManifest(null); setFocusedTraceDiagnostic(null); setSelectedScreenshot(null); setShowScreenshotGallery(false); }); }
+  async function logout() { await run(async () => { await request("/auth/logout", { method: "POST" }); setAuthenticated(false); setSessionId(""); setEvents([]); setDiagnostics([]); setTabs([]); setArchives([]); setTraceManifest(null); resetTraceView(); }); }
   async function run(task: () => Promise<void>) { setBusy(true); setNotice(""); try { await task(); } catch (e) { setNotice(e instanceof Error ? e.message : "操作失败"); } finally { setBusy(false); } }
   async function refreshArchives(page = 1) {
     setArchivesLoading(true);
@@ -147,12 +155,7 @@ export default function App() {
     await run(async () => {
       const result = await request(`/sessions/${id}/artifacts`);
       setTraceManifest(result.manifest || null);
-      setTraceSearch("");
-      setTraceEventFilter("all");
-      setTraceDiagnosticFilter("all");
-      setFocusedTraceDiagnostic(null);
-      setSelectedScreenshot(null);
-      setShowScreenshotGallery(false);
+      resetTraceView();
       setNotice("已打开历史操作追踪");
     });
   }
@@ -165,7 +168,7 @@ export default function App() {
       setNotice("历史归档已删除");
     });
   }
-  async function createSession() { await run(async () => { const r = await request("/sessions", { method: "POST", body: JSON.stringify({ profile }) }); setSessionId(r.session?.sessionId || ""); setCurrentUrl(""); setEvents([]); setDiagnostics([]); setTraceManifest(null); setFocusedTraceDiagnostic(null); setSelectedScreenshot(null); setShowScreenshotGallery(false); setNotice("会话已创建"); }); }
+  async function createSession() { await run(async () => { const r = await request("/sessions", { method: "POST", body: JSON.stringify({ profile }) }); setSessionId(r.session?.sessionId || ""); setCurrentUrl(""); setEvents([]); setDiagnostics([]); setTraceManifest(null); resetTraceView(); setNotice("会话已创建"); }); }
   async function navigate() { if (!sessionId) return setNotice("请先创建会话"); await run(async () => { await request(`/sessions/${sessionId}`, { method: "POST", body: JSON.stringify({ url: address }) }); setCurrentUrl(address); await refreshEvents(); await refreshDiagnostics(); }); }
   async function historyNavigate(direction: "back" | "forward") {
     if (!sessionId) return;
@@ -198,16 +201,14 @@ export default function App() {
       setEvents([]);
       setDiagnostics([]);
       setTabs([]);
-      setFocusedTraceDiagnostic(null);
-      setSelectedScreenshot(null);
-      setShowScreenshotGallery(false);
+      resetTraceView();
       try {
         const archived = await request(`/sessions/${closedId}/artifacts`);
         setTraceManifest(archived.manifest || null);
         setNotice(archived.manifest ? "会话已关闭，操作追踪已归档" : "会话已关闭，但没有可用追踪归档");
       } catch {
         setTraceManifest(null);
-        setFocusedTraceDiagnostic(null);
+        resetTraceView();
         setNotice("会话已关闭，追踪归档暂不可用");
       }
       await refreshArchives(1).catch(() => setNotice("会话已关闭，但历史归档列表暂不可用"));
