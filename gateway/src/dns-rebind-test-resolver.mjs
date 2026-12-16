@@ -1,30 +1,50 @@
 import { createServer as createHttpServer } from "node:http";
 import { createSocket } from "node:dgram";
 import { readFileSync } from "node:fs";
-import { randomInt } from "node:crypto";
 
 const hostname = "rebind.lixh.test";
 const upstream = readFileSync("/etc/resolv.conf", "utf8")
   .match(/^nameserver\s+(\S+)/m)?.[1] ?? "127.0.0.11";
 let phase = "public";
 let aQueries = 0;
-const pending = new Map();
-
 const dns = createSocket("udp4");
-dns.on("message", (packet, remote) => {
+
+function sendServFail(packet, remote) {
   if (packet.length < 12) return;
+  const response = Buffer.from(packet);
+  const flags = response.readUInt16BE(2);
+  response.writeUInt16BE(((flags | 0x8000 | 0x0080) & 0xfffe) | 0x0002, 2);
+  response.writeUInt16BE(0, 6);
+  response.writeUInt16BE(0, 8);
+  response.writeUInt16BE(0, 10);
+  dns.send(response, remote.port, remote.address);
+}
 
-  // Responses for forwarded queries return through this same socket.
-  if ((packet.readUInt16BE(2) & 0x8000) !== 0) {
-    const forwarded = pending.get(packet.readUInt16BE(0));
-    if (!forwarded) return;
-    pending.delete(packet.readUInt16BE(0));
-    clearTimeout(forwarded.timeout);
-    packet.writeUInt16BE(forwarded.originalId, 0);
-    dns.send(packet, forwarded.remote.port, forwarded.remote.address);
-    return;
-  }
+function forwardQuery(packet, remote) {
+  // Give every upstream request an ephemeral source port and its own socket.
+  // This avoids sharing the DNS listener socket with Docker's DNS forwarder.
+  const upstreamSocket = createSocket("udp4");
+  let settled = false;
+  const finish = callback => {
+    if (settled) return;
+    settled = true;
+    clearTimeout(timeout);
+    upstreamSocket.close();
+    callback();
+  };
+  const timeout = setTimeout(() => finish(() => sendServFail(packet, remote)), 5000);
+  upstreamSocket.on("message", response => {
+    if (response.length < 12 || (response.readUInt16BE(2) & 0x8000) === 0) return;
+    finish(() => dns.send(response, remote.port, remote.address));
+  });
+  upstreamSocket.on("error", () => finish(() => sendServFail(packet, remote)));
+  upstreamSocket.send(packet, 53, upstream, error => {
+    if (error) finish(() => sendServFail(packet, remote));
+  });
+}
 
+dns.on("message", (packet, remote) => {
+  if (packet.length < 12 || (packet.readUInt16BE(2) & 0x8000) !== 0) return;
   let offset = 12;
   const labels = [];
   while (offset < packet.length && packet[offset] !== 0) {
@@ -37,25 +57,15 @@ dns.on("message", (packet, remote) => {
   offset += 1;
   const type = packet.readUInt16BE(offset);
   const questionEnd = offset + 4;
-  const isTestHost = labels.join(".").toLowerCase() === hostname;
-
-  if (!isTestHost) {
-    let id;
-    do { id = randomInt(1, 65536); } while (pending.has(id));
-    const forwarded = Buffer.from(packet);
-    const originalId = packet.readUInt16BE(0);
-    forwarded.writeUInt16BE(id, 0);
-    const timeout = setTimeout(() => pending.delete(id), 5000);
-    pending.set(id, { originalId, remote, timeout });
-    dns.send(forwarded, 53, upstream);
+  if (labels.join(".").toLowerCase() !== hostname) {
+    forwardQuery(packet, remote);
     return;
   }
 
-  const matchesA = type === 1;
-  if (matchesA) aQueries += 1;
-  const answer = matchesA
+  const answer = type === 1
     ? Buffer.from(phase === "public" ? [1, 1, 1, 1] : [127, 0, 0, 1])
     : null;
+  if (type === 1) aQueries += 1;
   const header = Buffer.alloc(12);
   packet.copy(header, 0, 0, 2);
   header.writeUInt16BE(0x8180, 2);
