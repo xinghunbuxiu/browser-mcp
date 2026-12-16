@@ -66,6 +66,7 @@ type ActiveSession = SessionSummary & {
   documentVersions: Map<string, number>;
   elementReferences: Map<string, { pageId: string; documentVersion: number; attribute: string; value: string; tag: string; role: string; name: string }>;
   snapshotIds: Map<string, string>;
+  pageCommandTail: Promise<void>;
 };
 
 function positiveIntegerSetting(name: string, fallback: number): number {
@@ -159,6 +160,20 @@ export class SessionManager {
         resolve?.();
       }
     }
+  }
+
+  private async withPageCommand<T>(sessionId: string, operation: (session: ActiveSession) => Promise<T>): Promise<T> {
+    return this.withSessionOperation(sessionId, async session => {
+      const previous = session.pageCommandTail;
+      let release!: () => void;
+      session.pageCommandTail = new Promise<void>(resolve => { release = resolve; });
+      await previous;
+      try {
+        return await operation(session);
+      } finally {
+        release();
+      }
+    });
   }
 
   private async recoverAfterPageCrash(sessionId: string): Promise<void> {
@@ -329,7 +344,7 @@ export class SessionManager {
         sessionId, profile, engine, browserVersion: browser.version(), createdAt: new Date().toISOString()
       };
       this.sessions.set(sessionId, {
-        ...summary, browser, context, pages, pageIds, activePageId, registerPage, artifactDirectory, events: [], diagnostics, sequence: 0, closing: false, activeOperations: 0, pendingTabs: 0, documentVersions, elementReferences, snapshotIds
+        ...summary, browser, context, pages, pageIds, activePageId, registerPage, artifactDirectory, events: [], diagnostics, sequence: 0, closing: false, activeOperations: 0, pendingTabs: 0, documentVersions, elementReferences, snapshotIds, pageCommandTail: Promise.resolve()
       });
       return summary;
     } catch (error) {
@@ -353,7 +368,7 @@ export class SessionManager {
   }
 
   async navigate(sessionId: string, input: string): Promise<TimelineEvent> {
-    return this.withSessionOperation(sessionId, async session => {
+    return this.withPageCommand(sessionId, async session => {
     const checked = await this.urlValidator(input);
     if (!checked.ok) throw new Error(checked.reason);
 
@@ -400,7 +415,7 @@ export class SessionManager {
   }
 
   async traverseHistory(sessionId: string, direction: "back" | "forward"): Promise<TimelineEvent> {
-    return this.withSessionOperation(sessionId, async session => {
+    return this.withPageCommand(sessionId, async session => {
     const page = session.pages.get(session.activePageId.value);
     if (!page) throw new Error("active tab not found");
     const started = Date.now();
@@ -441,7 +456,7 @@ export class SessionManager {
   }
 
   async executeAction(sessionId: string, input: unknown): Promise<TimelineEvent> {
-    return this.withSessionOperation(sessionId, async session => {
+    return this.withPageCommand(sessionId, async session => {
     const page = session.pages.get(session.activePageId.value);
     if (!page) throw new Error("active tab not found");
     if (!input || typeof input !== "object" || Array.isArray(input)) throw new Error("invalid action");
@@ -635,7 +650,7 @@ export class SessionManager {
   }
 
   async createTab(sessionId: string): Promise<TabSummary> {
-    return this.withSessionOperation(sessionId, async session => {
+    return this.withPageCommand(sessionId, async session => {
     if (session.pages.size + session.pendingTabs >= MAX_TABS_PER_SESSION) throw new Error("tab capacity reached");
     session.pendingTabs += 1;
     let page: Page;
@@ -655,7 +670,7 @@ export class SessionManager {
   }
 
   async activateTab(sessionId: string, tabId: string): Promise<TabSummary[]> {
-    return this.withSessionOperation(sessionId, async session => {
+    return this.withPageCommand(sessionId, async session => {
     const page = session.pages.get(tabId);
     if (!page) throw new Error("tab not found");
     await page.bringToFront();
@@ -667,7 +682,7 @@ export class SessionManager {
   }
 
   async closeTab(sessionId: string, tabId: string): Promise<TabSummary[]> {
-    return this.withSessionOperation(sessionId, async session => {
+    return this.withPageCommand(sessionId, async session => {
     const page = session.pages.get(tabId);
     if (!page) throw new Error("tab not found");
     if (session.pages.size === 1) throw new Error("cannot close the last tab");
@@ -677,7 +692,7 @@ export class SessionManager {
   }
 
   async accessibilitySnapshot(sessionId: string, maxChars = 16_000): Promise<{ url: string; title: string; snapshot: string; truncated: boolean; snapshotId: string; tabId: string; references: Array<{ id: string; role: string; name: string; tag: string }> }> {
-    return this.withSessionOperation(sessionId, async session => {
+    return this.withPageCommand(sessionId, async session => {
       const tabId = session.activePageId.value;
       const page = session.pages.get(tabId);
       if (!page) throw new Error("active tab not found");
@@ -750,7 +765,7 @@ export class SessionManager {
   }
 
   async screenshot(sessionId: string): Promise<Buffer> {
-    return this.withSessionOperation(sessionId, async session => {
+    return this.withPageCommand(sessionId, async session => {
     const page = session.pages.get(session.activePageId.value);
     if (!page) throw new Error("active tab not found");
     return page.screenshot({ type: "jpeg", quality: 65, fullPage: false, animations: "disabled" });
