@@ -584,3 +584,67 @@ test("tab churn and bounded action timeouts leave the session usable", { timeout
     await manager.shutdown();
   }
 });
+
+
+test("navigation timeout blocks page commands until a later navigation succeeds", { timeout: 60_000 }, async () => {
+  let finishSlowResponse;
+  let slowResponseStarted;
+  const slowStarted = new Promise(resolve => { slowResponseStarted = resolve; });
+  const slowServer = createServer((req, res) => {
+    if (req.url === "/slow-commit") {
+      res.writeHead(200, { "content-type": "text/html; charset=utf-8" });
+      res.write("<!doctype html><html><head><title>partially loaded");
+      slowResponseStarted();
+      finishSlowResponse = () => res.end("</title></head><body><button id='ready'>Ready</button></body></html>");
+      return;
+    }
+    res.writeHead(200, { "content-type": "text/html; charset=utf-8" });
+    res.end("<!doctype html><html><head><title>Recovered</title></head><body><button id='ready'>Ready</button></body></html>");
+  });
+  await new Promise(resolve => slowServer.listen(0, "127.0.0.1", resolve));
+  const address = slowServer.address();
+  if (!address || typeof address === "string") throw new Error("slow navigation fixture failed to bind");
+  const validator = async input => ({ ok: true, url: new URL(input) });
+  const manager = new SessionManager(validator, undefined, undefined, 250);
+  let session;
+  try {
+    session = await manager.create("android");
+    const initial = await manager.navigate(session.sessionId, fixtureUrl);
+    assert.equal(initial.outcome, "success");
+
+    const timedOut = await manager.navigate(session.sessionId, `http://127.0.0.1:${address.port}/slow-commit`);
+    assert.equal(timedOut.outcome, "failed");
+    assert.equal(timedOut.failureContext?.errorName, "TimeoutError");
+    assert.match(timedOut.error, /start a new navigation/);
+    await slowStarted;
+
+    await assert.rejects(
+      manager.executeAction(session.sessionId, { type: "wait", selector: "#continue" }),
+      /navigation state is uncertain/
+    );
+    await assert.rejects(
+      manager.accessibilitySnapshot(session.sessionId),
+      /navigation state is uncertain/
+    );
+
+    await new Promise(resolve => setTimeout(resolve, 500));
+    finishSlowResponse?.();
+    await new Promise(resolve => setTimeout(resolve, 150));
+
+    await assert.rejects(
+      manager.executeAction(session.sessionId, { type: "wait", selector: "#ready" }),
+      /navigation state is uncertain/,
+      "late DOMContentLoaded must not silently re-enable actions after a timed-out navigation"
+    );
+
+    const recovered = await manager.navigate(session.sessionId, `http://127.0.0.1:${address.port}/recovered`);
+    assert.equal(recovered.outcome, "success");
+    const ready = await manager.executeAction(session.sessionId, { type: "wait", selector: "#ready" });
+    assert.equal(ready.outcome, "success");
+  } finally {
+    finishSlowResponse?.();
+    if (session) await manager.close(session.sessionId);
+    await manager.shutdown();
+    await new Promise(resolve => slowServer.close(resolve));
+  }
+});

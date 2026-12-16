@@ -66,6 +66,7 @@ type ActiveSession = SessionSummary & {
   documentVersions: Map<string, number>;
   elementReferences: Map<string, { pageId: string; documentVersion: number; attribute: string; value: string; tag: string; role: string; name: string }>;
   snapshotIds: Map<string, string>;
+  navigationUncertainTabs: Set<string>;
   pageCommandTail: Promise<void>;
 };
 
@@ -162,6 +163,12 @@ export class SessionManager {
     }
   }
 
+  private assertTabReady(session: ActiveSession, tabId: string): void {
+    if (session.navigationUncertainTabs.has(tabId)) {
+      throw new Error("page navigation state is uncertain; start a new navigation before interacting with this tab");
+    }
+  }
+
   private async withPageCommand<T>(sessionId: string, operation: (session: ActiveSession) => Promise<T>): Promise<T> {
     return this.withSessionOperation(sessionId, async session => {
       const previous = session.pageCommandTail;
@@ -251,6 +258,7 @@ export class SessionManager {
       const documentVersions = new Map<string, number>();
       const elementReferences = new Map<string, { pageId: string; documentVersion: number; attribute: string; value: string; tag: string; role: string; name: string }>();
       const snapshotIds = new Map<string, string>();
+      const navigationUncertainTabs = new Set<string>();
       const diagnostics: DiagnosticEvent[] = [];
       const requestStartedAt = new WeakMap<Request, number>();
       const requestIds = new WeakMap<Request, string>();
@@ -290,6 +298,7 @@ export class SessionManager {
         });
         const removePage = () => {
           pages.delete(tabId);
+          navigationUncertainTabs.delete(tabId);
           sessionReferencesDelete(tabId);
           documentVersions.delete(tabId);
           if (activePageId.value === tabId) activePageId.value = [...pages.keys()].at(-1) ?? "";
@@ -344,7 +353,7 @@ export class SessionManager {
         sessionId, profile, engine, browserVersion: browser.version(), createdAt: new Date().toISOString()
       };
       this.sessions.set(sessionId, {
-        ...summary, browser, context, pages, pageIds, activePageId, registerPage, artifactDirectory, events: [], diagnostics, sequence: 0, closing: false, activeOperations: 0, pendingTabs: 0, documentVersions, elementReferences, snapshotIds, pageCommandTail: Promise.resolve()
+        ...summary, browser, context, pages, pageIds, activePageId, registerPage, artifactDirectory, events: [], diagnostics, sequence: 0, closing: false, activeOperations: 0, pendingTabs: 0, documentVersions, elementReferences, snapshotIds, navigationUncertainTabs, pageCommandTail: Promise.resolve()
       });
       return summary;
     } catch (error) {
@@ -386,13 +395,20 @@ export class SessionManager {
         waitUntil: "domcontentloaded",
         timeout: NAVIGATION_TIMEOUT_MS
       });
+      session.navigationUncertainTabs.delete(tabId);
       const screenshotPath = resolve(session.artifactDirectory, `step-${session.sequence + 1}.png`);
-      await page.screenshot({ path: screenshotPath, fullPage: false, animations: "disabled" });
-      screenshotAvailable = true;
+      try {
+        await page.screenshot({ path: screenshotPath, fullPage: false, animations: "disabled" });
+        screenshotAvailable = true;
+      } catch {
+        // Navigation success is independent of optional timeline screenshot capture.
+      }
     } catch (error) {
       outcome = "failed";
+      session.navigationUncertainTabs.add(tabId);
       failureErrorName = error instanceof Error ? error.name : "UnknownError";
-      errorMessage = error instanceof Error ? error.message.slice(0, 300) : "navigation failed";
+      // Playwright error messages can contain full URLs, including query secrets.
+      errorMessage = "navigation failed or timed out; start a new navigation before interacting with this tab";
     }
 
     const event: TimelineEvent = {
@@ -424,17 +440,30 @@ export class SessionManager {
     let outcome: TimelineEvent["outcome"] = "success";
     let errorMessage: string | undefined;
     let screenshotAvailable = false;
+    let historyResponse;
     try {
-      const response = direction === "back"
+      historyResponse = direction === "back"
         ? await page.goBack({ waitUntil: "domcontentloaded", timeout: NAVIGATION_TIMEOUT_MS })
         : await page.goForward({ waitUntil: "domcontentloaded", timeout: NAVIGATION_TIMEOUT_MS });
-      if (!response) throw new Error("history entry unavailable");
-      const screenshotPath = resolve(session.artifactDirectory, `step-${session.sequence + 1}.png`);
-      await page.screenshot({ path: screenshotPath, fullPage: false, animations: "disabled" });
-      screenshotAvailable = true;
-    } catch {
+      if (historyResponse) session.navigationUncertainTabs.delete(tabId);
+      else {
+        outcome = "failed";
+        errorMessage = "browser history entry unavailable";
+      }
+    } catch (error) {
       outcome = "failed";
-      errorMessage = "browser history navigation failed or no history entry";
+      session.navigationUncertainTabs.add(tabId);
+      failureErrorName = error instanceof Error ? error.name : "UnknownError";
+      errorMessage = "browser history navigation failed or timed out; start a new navigation before interacting with this tab";
+    }
+    if (historyResponse) {
+      const screenshotPath = resolve(session.artifactDirectory, `step-${session.sequence + 1}.png`);
+      try {
+        await page.screenshot({ path: screenshotPath, fullPage: false, animations: "disabled" });
+        screenshotAvailable = true;
+      } catch {
+        // Keep successful history navigation successful when optional capture fails.
+      }
     }
     const event: TimelineEvent = {
       sequence: ++session.sequence,
@@ -459,6 +488,7 @@ export class SessionManager {
     return this.withPageCommand(sessionId, async session => {
     const page = session.pages.get(session.activePageId.value);
     if (!page) throw new Error("active tab not found");
+    this.assertTabReady(session, session.activePageId.value);
     if (!input || typeof input !== "object" || Array.isArray(input)) throw new Error("invalid action");
     const action = input as Record<string, unknown>;
     const allowed = new Set(["click", "fill", "type", "scroll", "wait", "select", "press", "click_at", "drag", "wheel", "click_ref", "fill_ref"]);
@@ -696,6 +726,7 @@ export class SessionManager {
       const tabId = session.activePageId.value;
       const page = session.pages.get(tabId);
       if (!page) throw new Error("active tab not found");
+      this.assertTabReady(session, tabId);
 
       for (const [id, reference] of session.elementReferences) {
         if (reference.pageId === tabId) session.elementReferences.delete(id);
@@ -768,6 +799,7 @@ export class SessionManager {
     return this.withPageCommand(sessionId, async session => {
     const page = session.pages.get(session.activePageId.value);
     if (!page) throw new Error("active tab not found");
+    this.assertTabReady(session, session.activePageId.value);
     return page.screenshot({ type: "jpeg", quality: 65, fullPage: false, animations: "disabled" });
     });
   }

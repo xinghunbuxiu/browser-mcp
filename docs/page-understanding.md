@@ -67,3 +67,11 @@ Ordinary DOM mutations do not currently advance the document version. A referenc
 The Runtime generates random reference IDs and maps them to attributes on the corresponding DOM elements. The Gateway remains responsible for OAuth scope enforcement, session ownership, and lifecycle-state checks. Browser Runtime remains private behind the Gateway and Egress Proxy.
 
 This feature is not an OS-level browser sandbox and does not make untrusted websites safe. Existing container isolation, HTTPS egress restrictions, URL validation, and network ACLs remain required.
+
+## Navigation timeout recovery
+
+A Playwright navigation timeout does not prove that the browser has stopped navigating. The Runtime therefore marks that tab's navigation state as uncertain whenever a navigation or history-navigation call times out or otherwise throws.
+
+While a tab is marked uncertain, page actions, accessibility snapshots, and screenshots are rejected. A later explicit navigation must complete successfully before the tab becomes interactive again. A late document commit or `DOMContentLoaded` event does not clear the uncertain state by itself. This is deliberately conservative: it prevents queued commands from targeting a document that changed after the original navigation call returned.
+
+A successful history navigation also clears the uncertain state. A history request with no entry does not clear an existing uncertain state. Closing the tab removes its state.
