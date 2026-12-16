@@ -35,6 +35,13 @@ Exit criteria: reproducible full CI, clear service boundaries, no false claims a
 - Add tests at module boundaries rather than repeatedly testing every line-level edit.
 Exit criteria: repeated real-world self-use workflows complete without stale UI state, orphaned contexts or ambiguous failures.
 
+Reliability work completed on 2026-12-16 (CI green on the recorded mainline revision):
+- Same-session page commands are serialized so navigation, actions, snapshots, screenshots and tab changes cannot interleave.
+- A navigation/history timeout quarantines the affected tab until a later explicit navigation succeeds; late page completion does not silently re-enable controls.
+- Unexpected BrowserContext closure and Browser process disconnection remove dead sessions from Runtime inventory and trigger best-effort archive finalization.
+- Active-session step screenshots are bounded (100 retained by default); pruned files are reflected by `screenshotAvailable: false` in the timeline.
+- Playwright tracing is bounded to the first 100 timeline operations by default and a 50 MiB final archive limit; normal browser control and timeline/diagnostic capture continue after tracing stops.
+
 ### Stage 2 — Page understanding and interaction quality
 - Improve accessibility snapshots and semantic element references.
 - Handle stale references and dynamic page changes predictably.
