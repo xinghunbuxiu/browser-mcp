@@ -229,7 +229,8 @@ export class SessionManager {
   }
 
   private async appendTimelineEvent(session: ActiveSession, event: TimelineEvent): Promise<void> {
-    await this.appendTimelineEvent(session, event);
+    session.events.push(event);
+    if (session.events.length > MAX_TIMELINE_EVENTS) session.events.shift();
     if (session.traceRecording && session.sequence >= this.maxTraceEvents) {
       session.traceTruncated = true;
       await this.stopTrace(session);
