@@ -618,6 +618,11 @@ test("gateway authenticates users, proxies owned sessions and protects Worker to
   assert.equal(closeRacingSession.status, 200, "the concurrency fixture must be closed before restart assertions");
 
   // Session close must serialize with inventory reconciliation just like create.
+  const closeRaceCreated = await fetch(base + "/api/lixh-browser/sessions", {
+    method: "POST", headers, body: JSON.stringify({ profile: "android" })
+  });
+  assert.equal(closeRaceCreated.status, 201);
+  const closeRaceSessionId = (await closeRaceCreated.json()).session.sessionId;
   let signalCloseInventoryStarted;
   let releaseCloseInventory;
   const closeInventoryStarted = new Promise(resolve => { signalCloseInventoryStarted = resolve; });
@@ -626,13 +631,7 @@ test("gateway authenticates users, proxies owned sessions and protects Worker to
   const closeCountBeforeRace = workerCloseRequests;
   const closeRaceInventory = fetch(base + "/api/lixh-browser/sessions", { headers });
   await closeInventoryStarted;
-  const closeRaceRequest = fetch(base + "/api/lixh-browser/sessions/" + (await (async () => {
-    const created = await fetch(base + "/api/lixh-browser/sessions", {
-      method: "POST", headers, body: JSON.stringify({ profile: "android" })
-    });
-    assert.equal(created.status, 201);
-    return (await created.json()).session.sessionId;
-  })()) + "/close", { method: "POST", headers });
+  const closeRaceRequest = fetch(base + "/api/lixh-browser/sessions/" + closeRaceSessionId + "/close", { method: "POST", headers });
   await new Promise(resolve => setTimeout(resolve, 100));
   assert.equal(workerCloseRequests, closeCountBeforeRace,
     "session close must wait while an older Runtime inventory is being reconciled");
