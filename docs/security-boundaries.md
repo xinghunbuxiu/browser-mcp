@@ -5,7 +5,7 @@ This document records the current Compose deployment boundary. It is a security 
 ## Network egress
 
 - `control` is an internal Docker network. Browser Runtime and Gateway are attached to this network and have no direct Internet route.
-- Egress Proxy is the only service attached to both `control` and `internet`; browser traffic is configured to use it.
+- Egress Proxy is the only service attached to `control` and `internet`; browser traffic is configured to use it.
 - Runtime launches Chromium and WebKit with the configured forward proxy. Production startup fails if the Runtime proxy is not configured.
 - Squid accepts HTTPS CONNECT on port 443 only. Plain HTTP and non-standard destination ports are denied.
 - Squid destination ACLs deny private, loopback, link-local, carrier-grade NAT, documentation, benchmarking, multicast, reserved IPv4 and special-use IPv6 ranges.
@@ -14,11 +14,11 @@ This document records the current Compose deployment boundary. It is a security 
 
 ## Automated verification
 
-The Compose E2E workflow checks that the Egress Proxy rejects representative IPv4 and IPv6 special-use destinations, including loopback, RFC1918, link-local, CGNAT, IPv4-mapped IPv6 and deprecated IPv6 site-local addresses. It also runs the end-to-end HTTPS navigation and screenshot flow through the proxy.
+The standard Compose E2E workflow checks that the Egress Proxy rejects representative IPv4 and IPv6 special-use destinations, including loopback, RFC1918, link-local, CGNAT, IPv4-mapped IPv6 and deprecated IPv6 site-local addresses. It also runs the end-to-end HTTPS navigation and screenshot flow through the proxy.
 
-The proxy image build runs Squid's configuration parser before producing the runtime image.
+A CI-only Compose override now points Squid at a controlled DNS resolver and reduces the positive DNS cache TTL. The resolver initially maps the same test hostname to public address `1.1.1.1`; after a successful CONNECT, the test switches that hostname to `127.0.0.1`, waits for the configured cache TTL to expire, and retries CONNECT. The test requires (1) the public destination to connect, (2) a fresh DNS A lookup to occur, and (3) Squid to return 403 for the rebound loopback destination. The resolver and override exist only in CI; production continues to use the default resolver and `egress/squid.conf`.
 
-These checks validate the configured ACLs and network path; they are not a full DNS rebinding penetration test. A dedicated test resolver and controlled rebinding domain should be added before exposing the service to untrusted tenants at scale.
+The proxy image build runs Squid's configuration parser before producing the runtime image. The DNS rebinding test exercises Squid's actual resolver, destination ACL and CONNECT path; it does not prove immunity to every DNS implementation flaw or every possible resolver/connection race.
 
 ## Process and storage isolation
 
@@ -32,7 +32,6 @@ These container controls do not provide a separate kernel. Production deployment
 
 ## Remaining security work
 
-- Run a controlled DNS rebinding test against the actual Squid resolver and outbound connection path.
 - Review Console CSRF, Origin, cookie and reverse-proxy trust assumptions against the final public hostname and ingress.
 - Review OAuth client metadata, token audience, resource and scope handling against the final ChatGPT connector registration.
 - Add production monitoring, secret rotation, database backup/restore drills and artifact retention controls.

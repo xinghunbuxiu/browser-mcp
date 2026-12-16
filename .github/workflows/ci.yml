@@ -103,19 +103,21 @@ jobs:
           LIXH_BROWSER_OAUTH_CIMD_ALLOWED_HOSTS=$LIXH_BROWSER_OAUTH_CIMD_ALLOWED_HOSTS
           EOF
       - name: Build and start the complete Compose stack
-        run: docker compose --env-file deploy/.env -f deploy/compose.yaml up -d --build
+        run: docker compose --env-file deploy/.env -f deploy/compose.yaml -f deploy/compose.dns-rebinding.yaml up -d --build
       - name: Diagnose Console and reverse-proxy reachability
         run: |
-          docker compose --env-file deploy/.env -f deploy/compose.yaml ps
-          docker compose --env-file deploy/.env -f deploy/compose.yaml exec -T console wget -qO- http://127.0.0.1:8080/health || true
+          docker compose --env-file deploy/.env -f deploy/compose.yaml -f deploy/compose.dns-rebinding.yaml ps
+          docker compose --env-file deploy/.env -f deploy/compose.yaml -f deploy/compose.dns-rebinding.yaml exec -T console wget -qO- http://127.0.0.1:8080/health || true
           curl -sv --max-time 5 -H 'Host: browser.test' http://127.0.0.1:4173/health || true
       - name: Verify Egress Proxy blocks private and special-use destinations
         run: docker compose --env-file deploy/.env -f deploy/compose.yaml exec -T gateway node src/egress-proxy-smoke.mjs
+      - name: Verify real Squid DNS rebinding protection
+        run: docker compose --env-file deploy/.env -f deploy/compose.yaml -f deploy/compose.dns-rebinding.yaml exec -T gateway node src/dns-rebinding-smoke.mjs
       - name: Exercise login, browser navigation, egress and screenshot through Console
         run: node deploy/smoke-test.mjs
       - name: Show service logs on failure
         if: failure()
-        run: docker compose --env-file deploy/.env -f deploy/compose.yaml logs --no-color
+        run: docker compose --env-file deploy/.env -f deploy/compose.yaml -f deploy/compose.dns-rebinding.yaml logs --no-color
       - name: Stop stack and remove CI volumes
         if: always()
-        run: docker compose --env-file deploy/.env -f deploy/compose.yaml down --volumes --remove-orphans
+        run: docker compose --env-file deploy/.env -f deploy/compose.yaml -f deploy/compose.dns-rebinding.yaml down --volumes --remove-orphans
