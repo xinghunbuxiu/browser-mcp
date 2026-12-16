@@ -193,6 +193,7 @@ export default function App() {
       setEvents([]);
       setDiagnostics([]);
       setTabs([]);
+      setFocusedTraceDiagnostic(null);
       try {
         const archived = await request(`/sessions/${closedId}/artifacts`);
         setTraceManifest(archived.manifest || null);
