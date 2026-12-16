@@ -141,8 +141,13 @@ export class SessionManager {
   constructor(
     private readonly urlValidator: typeof validateExternalUrl = validateExternalUrl,
     private readonly contextFactory: typeof createDeviceContext = createDeviceContext,
-    private readonly artifactRoot: string = ARTIFACT_ROOT
-  ) {}
+    private readonly artifactRoot: string = ARTIFACT_ROOT,
+    private readonly navigationTimeoutMs: number = NAVIGATION_TIMEOUT_MS
+  ) {
+    if (!Number.isSafeInteger(navigationTimeoutMs) || navigationTimeoutMs < 1) {
+      throw new Error("navigation timeout must be a positive integer");
+    }
+  }
 
   private async withSessionOperation<T>(
     sessionId: string,
@@ -393,7 +398,7 @@ export class SessionManager {
     try {
       await page.goto(checked.url.toString(), {
         waitUntil: "domcontentloaded",
-        timeout: NAVIGATION_TIMEOUT_MS
+        timeout: this.navigationTimeoutMs
       });
       session.navigationUncertainTabs.delete(tabId);
       const screenshotPath = resolve(session.artifactDirectory, `step-${session.sequence + 1}.png`);
@@ -439,8 +444,9 @@ export class SessionManager {
     const tabId = session.activePageId.value;
     let outcome: TimelineEvent["outcome"] = "success";
     let errorMessage: string | undefined;
+    let failureErrorName: string | undefined;
     let screenshotAvailable = false;
-    let historyResponse;
+    let historyResponse: Awaited<ReturnType<Page["goBack"]>> | undefined;
     try {
       historyResponse = direction === "back"
         ? await page.goBack({ waitUntil: "domcontentloaded", timeout: NAVIGATION_TIMEOUT_MS })
@@ -476,7 +482,7 @@ export class SessionManager {
       outcome,
       durationMs: Date.now() - started,
       screenshotAvailable,
-      ...(errorMessage ? { error: errorMessage, failureContext: { stage: "history_navigation" } } : {})
+      ...(errorMessage ? { error: errorMessage, failureContext: { stage: "history_navigation", ...(failureErrorName ? { errorName: failureErrorName } : {}) } } : {})
     };
     session.events.push(event);
     if (session.events.length > MAX_TIMELINE_EVENTS) session.events.shift();
