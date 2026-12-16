@@ -168,6 +168,10 @@ export class SessionManager {
         session.pendingTabs += 1;
         try {
           const replacement = await session.context.newPage();
+          // Chromium may expose a transient internal URL immediately after a
+          // renderer crash. Explicitly navigate the replacement to a clean
+          // blank document before making it available to browser operations.
+          await replacement.goto("about:blank", { waitUntil: "commit", timeout: 5_000 });
           // The context "page" event normally registers this first; explicit
           // registration keeps recovery deterministic across Playwright timing.
           session.registerPage(replacement);
