@@ -493,8 +493,7 @@ export class SessionManager {
       screenshotAvailable,
       ...(errorMessage ? { error: errorMessage, failureContext: { stage: "navigation", ...(failureErrorName ? { errorName: failureErrorName } : {}) } } : {})
     };
-    session.events.push(event);
-    if (session.events.length > MAX_TIMELINE_EVENTS) session.events.shift();
+    await this.appendTimelineEvent(session, event);
     return event;
     });
   }
@@ -542,8 +541,7 @@ export class SessionManager {
       screenshotAvailable,
       ...(errorMessage ? { error: errorMessage, failureContext: { stage: "history_navigation", ...(failureErrorName ? { errorName: failureErrorName } : {}) } } : {})
     };
-    session.events.push(event);
-    if (session.events.length > MAX_TIMELINE_EVENTS) session.events.shift();
+    await this.appendTimelineEvent(session, event);
     return event;
     });
   }
@@ -724,8 +722,7 @@ export class SessionManager {
         ...(elementVisible === undefined ? {} : { elementVisible })
       } } : {})
     };
-    session.events.push(event);
-    if (session.events.length > MAX_TIMELINE_EVENTS) session.events.shift();
+    await this.appendTimelineEvent(session, event);
     return event;
     });
   }
