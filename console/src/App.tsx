@@ -83,7 +83,7 @@ export default function App() {
   const [traceSearch, setTraceSearch] = useState("");
   const [traceEventFilter, setTraceEventFilter] = useState<"all" | "navigation" | "action" | "failed">("all");
   const [traceDiagnosticFilter, setTraceDiagnosticFilter] = useState<"all" | "errors" | "console" | "network">("all");
-  const [focusedTraceDiagnosticId, setFocusedTraceDiagnosticId] = useState<string | null>(null);
+  const [focusedTraceDiagnostic, setFocusedTraceDiagnostic] = useState<{ eventId: string; revision: number } | null>(null);
   const [showScreenshotGallery, setShowScreenshotGallery] = useState(false);
   const [selectedScreenshot, setSelectedScreenshot] = useState<string | null>(null);
   const [tabs, setTabs] = useState<TabItem[]>([]);
@@ -102,9 +102,9 @@ export default function App() {
   const [wheelDeltaX, setWheelDeltaX] = useState("0");
   const [wheelDeltaY, setWheelDeltaY] = useState("600");
   useEffect(() => {
-    if (!focusedTraceDiagnosticId) return;
-    document.getElementById("trace-diagnostic-" + focusedTraceDiagnosticId)?.scrollIntoView({ behavior: "smooth", block: "center" });
-  }, [focusedTraceDiagnosticId]);
+    if (!focusedTraceDiagnostic) return;
+    document.getElementById("trace-diagnostic-" + focusedTraceDiagnostic.eventId)?.scrollIntoView({ behavior: "smooth", block: "center" });
+  }, [focusedTraceDiagnostic]);
   useEffect(() => {
     setScreenshotError(false);
     setTabs([]);
@@ -147,6 +147,7 @@ export default function App() {
     await run(async () => {
       const result = await request(`/sessions/${id}/artifacts`);
       setTraceManifest(result.manifest || null);
+      setFocusedTraceDiagnostic(null);
       setNotice("已打开历史操作追踪");
     });
   }
@@ -154,12 +155,12 @@ export default function App() {
     if (!window.confirm("删除这份历史追踪？删除后无法恢复，原会话记录仍会保留。")) return;
     await run(async () => {
       await request(`/archives/${id}`, { method: "DELETE" });
-      if (traceManifest?.sessionId === id) setTraceManifest(null);
+      if (traceManifest?.sessionId === id) { setTraceManifest(null); setFocusedTraceDiagnostic(null); }
       await refreshArchives(archivePage);
       setNotice("历史归档已删除");
     });
   }
-  async function createSession() { await run(async () => { const r = await request("/sessions", { method: "POST", body: JSON.stringify({ profile }) }); setSessionId(r.session?.sessionId || ""); setCurrentUrl(""); setEvents([]); setDiagnostics([]); setTraceManifest(null); setNotice("会话已创建"); }); }
+  async function createSession() { await run(async () => { const r = await request("/sessions", { method: "POST", body: JSON.stringify({ profile }) }); setSessionId(r.session?.sessionId || ""); setCurrentUrl(""); setEvents([]); setDiagnostics([]); setTraceManifest(null); setFocusedTraceDiagnostic(null); setNotice("会话已创建"); }); }
   async function navigate() { if (!sessionId) return setNotice("请先创建会话"); await run(async () => { await request(`/sessions/${sessionId}`, { method: "POST", body: JSON.stringify({ url: address }) }); setCurrentUrl(address); await refreshEvents(); await refreshDiagnostics(); }); }
   async function historyNavigate(direction: "back" | "forward") {
     if (!sessionId) return;
@@ -198,6 +199,7 @@ export default function App() {
         setNotice(archived.manifest ? "会话已关闭，操作追踪已归档" : "会话已关闭，但没有可用追踪归档");
       } catch {
         setTraceManifest(null);
+        setFocusedTraceDiagnostic(null);
         setNotice("会话已关闭，追踪归档暂不可用");
       }
       await refreshArchives(1).catch(() => setNotice("会话已关闭，但历史归档列表暂不可用"));
@@ -335,7 +337,7 @@ export default function App() {
                           <span>{item.refType === "diagnostic" ? "诊断事件" : "操作事件"} · {item.refId}</span>
                           {diagnostic ? <>
                             <small>{diagnostic.type.toUpperCase()} · {new Date(diagnostic.occurredAt).toLocaleTimeString()}{diagnostic.method ? " · " + diagnostic.method : ""}{diagnostic.status !== undefined ? " · HTTP " + diagnostic.status : ""}{diagnostic.level ? " · " + diagnostic.level : ""}{diagnostic.durationMs !== undefined ? " · " + diagnostic.durationMs + " ms" : ""}</small>
-                            <button type="button" onClick={() => { setTraceSearch(""); setTraceDiagnosticFilter("all"); setFocusedTraceDiagnosticId(diagnostic.eventId); }}>定位原始事件</button>
+                            <button type="button" onClick={() => { setTraceSearch(""); setTraceDiagnosticFilter("all"); setFocusedTraceDiagnostic(current => ({ eventId: diagnostic.eventId, revision: (current?.revision ?? 0) + 1 })); }}>定位原始事件</button>
                           </> : <small>当前操作事件 · {event.action || event.type || "操作"} · {event.sequence}</small>}
                         </div>;
                       })}
@@ -387,9 +389,9 @@ export default function App() {
                   return textMatch && kindMatch;
                 });
                 const recent = filtered.slice(-100);
-                const focused = focusedTraceDiagnosticId ? filtered.find(item => item.eventId === focusedTraceDiagnosticId) : undefined;
+                const focused = focusedTraceDiagnostic ? filtered.find(item => item.eventId === focusedTraceDiagnostic.eventId) : undefined;
                 const visible = focused && !recent.some(item => item.eventId === focused.eventId) ? [...recent, focused] : recent;
-                return visible.reverse().map(item => <div id={"trace-diagnostic-" + item.eventId} className={"trace-diagnostic" + (focusedTraceDiagnosticId === item.eventId ? " focused" : "")} key={item.eventId}>
+                return visible.reverse().map(item => <div id={"trace-diagnostic-" + item.eventId} className={"trace-diagnostic" + (focusedTraceDiagnostic?.eventId === item.eventId ? " focused" : "")} key={item.eventId}>
                 <span className={item.type === "pageerror" || item.level === "error" || item.type === "requestfailed" || (item.status ?? 0) >= 400 ? "diagnostic-kind error" : "diagnostic-kind"}>{item.type.toUpperCase()}</span>
                 <small>{item.method ? item.method + " " : ""}{item.message || item.failure || item.url || "—"}{item.status ? ` · HTTP ${item.status}` : ""}</small>
                 <time>{new Date(item.occurredAt).toLocaleTimeString()}{item.durationMs === undefined ? "" : ` · ${item.durationMs} ms`}</time>
