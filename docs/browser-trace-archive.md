@@ -48,3 +48,12 @@ Manifest schema version 1 includes a `diagnosisSummaries` array for failed opera
 
 
 结构化诊断摘要中的诊断证据会解析到同一归档内的原始诊断事件。控制台仅展示事件类型、时间、HTTP 状态、方法、级别和耗时等有限元数据，不在证据卡片中复制原始 URL、消息、请求头或请求体；“定位原始事件”会跳转到诊断列表对应记录。摘要证据引用无法解析时不提供跳转。此限制只针对结构化证据卡片，不改变原始诊断列表已有的展示与筛选行为。
+
+
+## Trace size budget
+
+Playwright tracing is bounded per session. By default, Runtime records the first 100 timeline operations, then stops the Playwright trace and continues normal browser control and bounded timeline/diagnostic capture. The archive manifest sets `traceTruncated: true` when this operation budget is reached. Configure the operation budget with `LIXH_BROWSER_TRACE_MAX_EVENTS` (positive integer; default 100).
+
+Trace ZIPs larger than 50 MiB are discarded rather than retained as an artifact that the Gateway cannot serve. In that case `traceAvailable` is false and `traceTruncated` is true. Timeline events, diagnostics and retained screenshots remain available independently of the Playwright trace.
+
+This is an operation-count and final-size bound, not a hard real-time disk quota while a trace is being recorded. A single unusually large page snapshot can temporarily exceed the final archive budget before the trace is stopped.

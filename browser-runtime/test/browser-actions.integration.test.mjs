@@ -741,3 +741,38 @@ test("active session screenshot artifacts remain bounded and manifest matches re
     await manager.shutdown();
   }
 });
+
+
+test("trace recording stops at its operation budget while the browser session remains usable", { timeout: 120_000 }, async () => {
+  const validator = async input => ({ ok: true, url: new URL(input) });
+  const manager = new SessionManager(validator, undefined, undefined, 30_000, 100, 2);
+  let session;
+  try {
+    session = await manager.create("android");
+    const first = await manager.navigate(session.sessionId, fixtureUrl);
+    const second = await manager.navigate(session.sessionId, `${fixtureUrl}trace-budget`);
+    assert.equal(first.outcome, "success");
+    assert.equal(second.outcome, "success");
+
+    const active = manager.sessions.get(session.sessionId);
+    assert.equal(active.traceRecording, false, "trace recording must stop after the configured operation budget");
+    assert.equal(active.traceStored, true);
+    assert.equal(active.traceTruncated, true);
+
+    const continued = await manager.executeAction(session.sessionId, { type: "wait", selector: "#result" });
+    assert.equal(continued.outcome, "success", "trace budget exhaustion must not stop browser control");
+    const closed = await manager.close(session.sessionId);
+    assert.equal(closed.closed, true);
+    const manifest = await manager.readArtifactManifest(session.sessionId);
+    assert.ok(manifest);
+    assert.equal(manifest.traceAvailable, true);
+    assert.equal(manifest.traceTruncated, true);
+    assert.equal(manifest.events.length, 3, "timeline capture continues after Playwright trace recording stops");
+    const trace = await manager.readArtifact(session.sessionId, "trace.zip");
+    assert.ok(trace);
+    assert.equal(trace.contentType, "application/zip");
+  } finally {
+    if (session) await manager.close(session.sessionId).catch(() => undefined);
+    await manager.shutdown();
+  }
+});

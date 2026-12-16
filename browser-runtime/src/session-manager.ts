@@ -68,6 +68,9 @@ type ActiveSession = SessionSummary & {
   snapshotIds: Map<string, string>;
   navigationUncertainTabs: Set<string>;
   screenshots: Array<{ sequence: number; name: string }>;
+  traceRecording: boolean;
+  traceStored: boolean;
+  traceTruncated: boolean;
   pageCommandTail: Promise<void>;
 };
 
@@ -84,6 +87,8 @@ const MAX_TIMELINE_EVENTS = 500;
 const MAX_DIAGNOSTIC_EVENTS = 300;
 const MAX_DIAGNOSTIC_TEXT = 500;
 const MAX_SESSION_SCREENSHOTS = 100;
+const MAX_TRACE_EVENTS = positiveIntegerSetting("LIXH_BROWSER_TRACE_MAX_EVENTS", 100);
+const MAX_TRACE_ARCHIVE_BYTES = 50 * 1024 * 1024;
 const NAVIGATION_TIMEOUT_MS = 30_000;
 const ACTION_TIMEOUT_MS = 10_000;
 const MAX_SELECTOR_LENGTH = 256;
@@ -145,13 +150,17 @@ export class SessionManager {
     private readonly contextFactory: typeof createDeviceContext = createDeviceContext,
     private readonly artifactRoot: string = ARTIFACT_ROOT,
     private readonly navigationTimeoutMs: number = NAVIGATION_TIMEOUT_MS,
-    private readonly maxSessionScreenshots: number = MAX_SESSION_SCREENSHOTS
+    private readonly maxSessionScreenshots: number = MAX_SESSION_SCREENSHOTS,
+    private readonly maxTraceEvents: number = MAX_TRACE_EVENTS
   ) {
     if (!Number.isSafeInteger(navigationTimeoutMs) || navigationTimeoutMs < 1) {
       throw new Error("navigation timeout must be a positive integer");
     }
     if (!Number.isSafeInteger(maxSessionScreenshots) || maxSessionScreenshots < 1) {
       throw new Error("session screenshot limit must be a positive integer");
+    }
+    if (!Number.isSafeInteger(maxTraceEvents) || maxTraceEvents < 1) {
+      throw new Error("trace event limit must be a positive integer");
     }
   }
 
@@ -195,6 +204,36 @@ export class SessionManager {
       if (oldEvent) oldEvent.screenshotAvailable = false;
     }
     return true;
+  }
+
+  private async stopTrace(session: ActiveSession): Promise<boolean> {
+    if (!session.traceRecording) return session.traceStored;
+    session.traceRecording = false;
+    try {
+      if (!session.browser.isConnected()) throw new Error("browser disconnected before trace finalization");
+      const tracePath = resolve(session.artifactDirectory, "trace.zip");
+      await session.context.tracing.stop({ path: tracePath });
+      const info = await stat(tracePath);
+      if (info.size > MAX_TRACE_ARCHIVE_BYTES) {
+        await rm(tracePath, { force: true });
+        session.traceStored = false;
+        session.traceTruncated = true;
+        return false;
+      }
+      session.traceStored = true;
+      return true;
+    } catch {
+      session.traceStored = false;
+      return false;
+    }
+  }
+
+  private async appendTimelineEvent(session: ActiveSession, event: TimelineEvent): Promise<void> {
+    await this.appendTimelineEvent(session, event);
+    if (session.traceRecording && session.sequence >= this.maxTraceEvents) {
+      session.traceTruncated = true;
+      await this.stopTrace(session);
+    }
   }
 
   private async withPageCommand<T>(sessionId: string, operation: (session: ActiveSession) => Promise<T>): Promise<T> {
@@ -381,7 +420,7 @@ export class SessionManager {
         sessionId, profile, engine, browserVersion: browser.version(), createdAt: new Date().toISOString()
       };
       this.sessions.set(sessionId, {
-        ...summary, browser, context, pages, pageIds, activePageId, registerPage, artifactDirectory, events: [], diagnostics, sequence: 0, closing: false, activeOperations: 0, pendingTabs: 0, documentVersions, elementReferences, snapshotIds, navigationUncertainTabs, screenshots: [], pageCommandTail: Promise.resolve()
+        ...summary, browser, context, pages, pageIds, activePageId, registerPage, artifactDirectory, events: [], diagnostics, sequence: 0, closing: false, activeOperations: 0, pendingTabs: 0, documentVersions, elementReferences, snapshotIds, navigationUncertainTabs, screenshots: [], traceRecording: true, traceStored: false, traceTruncated: false, pageCommandTail: Promise.resolve()
       });
       context.on("close", () => {
         const active = this.sessions.get(sessionId);
@@ -855,17 +894,8 @@ export class SessionManager {
       if (session.activeOperations > 0) {
         await new Promise<void>(resolve => { session.operationsDrained = resolve; });
       }
-      const tracePath = resolve(session.artifactDirectory, "trace.zip");
-      let traceStored = false;
-      try {
-        if (!session.browser.isConnected()) throw new Error("browser disconnected before trace finalization");
-        await session.context.tracing.stop({ path: tracePath });
-        traceStored = true;
-      } catch {
-        traceStored = false;
-      } finally {
-        await session.context.close().catch(() => undefined);
-      }
+      const traceStored = await this.stopTrace(session);
+      await session.context.close().catch(() => undefined);
       let artifactsStored = false;
       try {
         const correlatedEvents = diagnoseTimelineFailures(
@@ -884,6 +914,7 @@ export class SessionManager {
           createdAt: session.createdAt,
           closedAt: new Date().toISOString(),
           traceAvailable: traceStored,
+          traceTruncated: session.traceTruncated,
           events: correlatedEvents,
           diagnosisSummaries,
           diagnostics: session.diagnostics,
