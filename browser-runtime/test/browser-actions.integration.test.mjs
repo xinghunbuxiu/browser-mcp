@@ -19,7 +19,7 @@ const html = `<!doctype html>
     <a id="open-target" href="/target" target="_blank">Open target blank</a>
     <p id="result" role="status">Not started</p>
     <div role="list">${Array.from({ length: 40 }, (_, index) => "<div role=\"listitem\">Snapshot item " + (index + 1) + "</div>").join("")}</div>
-    <div style="height:1600px"></div>
+    <div id="never-visible" style="display:none">Hidden fixture element</div>\n    <div style="height:1600px"></div>
     <div id="below">Below the fold</div>
   </form>
   <script>
@@ -567,7 +567,7 @@ test("tab churn and bounded action timeouts leave the session usable", { timeout
     await manager.navigate(session.sessionId, fixtureUrl);
     const started = Date.now();
     const timedOut = await manager.executeAction(session.sessionId, {
-      type: "wait", selector: "#element-that-never-exists", timeoutMs: 250
+      type: "wait", selector: "#never-visible", timeoutMs: 250
     });
     assert.equal(timedOut.outcome, "failed");
     assert.equal(timedOut.failureContext?.stage, "visible");
