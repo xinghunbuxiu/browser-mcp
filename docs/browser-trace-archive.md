@@ -9,7 +9,7 @@ Lixh Browser archives an owned session when the user closes it. The archive is w
 - `timeline.json`: standalone operation timeline.
 - `step-N.png`: screenshots captured at successful navigation/history steps.
 
-The Console's Trace Viewer displays the operation timeline, associated screenshots and captured diagnostics. The Playwright trace ZIP can be downloaded and opened locally with Playwright's Trace Viewer.
+The Console's Trace Viewer displays the operation timeline, associated screenshots and captured diagnostics. The Playwright trace ZIP can be downloaded and opened locally with Playwright's Trace Viewer. Structured diagnosis cards are shown only when their schema version, operation sequence/tab, and evidence references resolve against the same manifest; malformed or orphaned summaries are omitted.
 
 ## Access control
 

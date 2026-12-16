@@ -29,6 +29,16 @@ async function request(path: string, init?: RequestInit) {
   return data;
 }
 type WaterfallItem = { key: string; tabId: string; method: string; url: string; startedAt: number; endedAt?: number; durationMs?: number; status?: number; failed: boolean; failure?: string };
+function resolveStructuredDiagnosis(manifest: TraceManifest, event: EventItem): StructuredDiagnosisSummary | undefined {
+  if (event.sequence === undefined || !event.tabId) return undefined;
+  const summary = (manifest.diagnosisSummaries ?? []).find(item => item.schemaVersion === 1 && item.operation.sequence === event.sequence && item.operation.tabId === event.tabId);
+  if (!summary || summary.heuristic !== true || !Array.isArray(summary.evidence)) return undefined;
+  const diagnosticIds = new Set(event.diagnosticEventIds ?? []);
+  const availableDiagnostics = new Set(manifest.diagnostics.map(item => item.eventId));
+  const evidence = summary.evidence.filter(item => item.refType === "operation" ? item.refId === String(event.sequence) : item.refType === "diagnostic" && diagnosticIds.has(item.refId) && availableDiagnostics.has(item.refId));
+  if (evidence.length === 0) return undefined;
+  return { ...summary, evidence };
+}
 function buildNetworkWaterfall(diagnostics: DiagnosticItem[]): WaterfallItem[] {
   const requests = new Map<string, DiagnosticItem>();
   const rows: WaterfallItem[] = [];
@@ -298,7 +308,7 @@ export default function App() {
                 return textMatch && kindMatch;
               }).map((event, index) => {
                 const relatedDiagnostics = traceManifest.diagnostics.filter(item => event.diagnosticEventIds?.includes(item.eventId));
-                const structuredDiagnosis = (traceManifest.diagnosisSummaries || []).find(item => item.operation.sequence === event.sequence);
+                const structuredDiagnosis = resolveStructuredDiagnosis(traceManifest, event);
                 return <article className="trace-step" key={event.sequence ?? index}>
                 <div className={event.outcome === "success" ? "trace-step-marker ok" : "trace-step-marker"}>{event.sequence ?? index + 1}</div>
                 <div className="trace-step-content">
