@@ -61,7 +61,8 @@ Exit criteria: profile lifecycle and threat model are documented and tested befo
 - Improve archive search, filtering, export and retention management.
 - Keep operation-to-diagnostic links evidence-based and visibly heuristic.
 - Add operational health, resource usage and capacity visibility.
-- Add controlled DNS rebinding tests and review public-ingress assumptions before untrusted exposure.
+- Verify ordinary DNS forwarding and real Squid DNS rebinding behavior in the isolated Compose CI stack (public CONNECT 200, rebound loopback CONNECT 403); this is not a full DNS implementation or connection-race audit.
+- Pin Console CSRF Origin checks to the configured public origin and validate the preserved Host; forwarded host/protocol headers are not trusted.
 - Add backup/restore drills and secret rotation procedures.
 Exit criteria: failures can be investigated, resource limits are visible and operational recovery is repeatable.
 
@@ -82,5 +83,5 @@ Do not implement these now. The existing owner identity and scope model should r
 - There is no autonomous goal-execution agent.
 - Runtime routing currently assumes one configured worker endpoint.
 - BrowserContext isolation is not an OS-level exploit sandbox.
-- Dedicated controlled DNS rebinding testing remains outstanding.
+- Dedicated controlled DNS rebinding verification now passes in CI; broader DNS implementation and connection-race auditing remains outstanding.
 - CI validates the isolated test stack, not a deployed production service.

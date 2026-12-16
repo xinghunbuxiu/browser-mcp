@@ -10,6 +10,7 @@ Node.js 22 same-origin BFF, OAuth 2.1 Authorization Server core and browser Reso
 - `LIXH_BROWSER_GATEWAY_HOST`: defaults to `127.0.0.1`.
 - `LIXH_BROWSER_GATEWAY_PORT`: defaults to `4319`.
 - `LIXH_BROWSER_COOKIE_SECURE=true`: required behind HTTPS in production; leave false only for local HTTP development.
+- `LIXH_BROWSER_CONSOLE_ORIGIN`: required canonical public Console origin. Must be HTTPS; HTTP is allowed only for loopback development. No path, query, fragment or credentials. Browser mutations require an exact Origin match and a Host matching this configured origin.
 - `LIXH_BROWSER_BOOTSTRAP_USERNAME`: initial administrator name; defaults to `admin`.
 - `LIXH_BROWSER_BOOTSTRAP_PASSWORD`: initial administrator password (12-1024 characters), required only while the database has no users. Remove it after the first successful startup.
 - `LIXH_BROWSER_RESOURCE_AUDIENCE`: exact canonical HTTPS resource URI used by OAuth Clients. Required to authorize OAuth Bearer Tokens on `/api/lixh-browser/*`; it must exactly match the Client's registered/requested `resource` value.
@@ -54,7 +55,7 @@ The first Gateway startup against an empty database creates the administrator wi
 - Authorization codes, pending authorization IDs, Access Tokens and Refresh Tokens are high-entropy opaque values; only hashes are stored.
 - Session ownership and OAuth grants survive Gateway restarts.
 - Session ownership is checked against the authenticated database user on every session-specific route.
-- Login/logout and state-changing browser/administrator requests require same-origin checks.
+- Login/logout, OAuth consent and state-changing browser/administrator requests require same-origin checks against configured `LIXH_BROWSER_CONSOLE_ORIGIN`; request Host is checked against the configured host and is never used to derive the trusted Origin. Forwarded host/protocol headers are not trusted.
 - Cookies are HttpOnly, SameSite=Lax, expiring, and Secure when HTTPS is enabled. Lax permits the existing login session on a top-level OAuth authorization redirect; state-changing API requests still enforce same-origin checks.
 - Worker credentials are sent only from Gateway to Worker and are never returned to Console or OAuth Clients.
 - Login failure throttling remains in-memory and per remote IP; it resets on Gateway restart.

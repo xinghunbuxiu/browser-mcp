@@ -6,7 +6,7 @@ This Compose stack is aligned with the repository layout. It runs PostgreSQL, th
 
 - Docker Engine with Docker Compose v2.
 - A host reverse proxy or edge proxy that terminates HTTPS and forwards the public hostname to `127.0.0.1:4173`.
-- A DNS name whose public origin matches `LIXH_BROWSER_OAUTH_ISSUER`.
+- A DNS name whose public origin matches `LIXH_BROWSER_OAUTH_ISSUER` and `LIXH_BROWSER_CONSOLE_ORIGIN`.
 
 ## Configure and start
 
@@ -17,7 +17,7 @@ docker compose -f compose.yaml config
 docker compose -f compose.yaml up -d --build
 ```
 
-The Console container is the only published application port and binds to host loopback at `127.0.0.1:4173`. Put the public HTTPS reverse proxy in front of it. The Console Nginx routes:
+Set `LIXH_BROWSER_CONSOLE_ORIGIN` to the exact public HTTPS origin (scheme, hostname and optional port; no path). Gateway compares browser mutation Origin headers against this fixed value and also requires the request Host to match it. The outer reverse proxy must preserve the public Host; `X-Forwarded-Host` and `X-Forwarded-Proto` are not trusted as identity or Origin inputs. The Console container is the only published application port and binds to host loopback at `127.0.0.1:4173`. Put the public HTTPS reverse proxy in front of it. The Console Nginx routes:
 
 - `/` to the static React application.
 - `/api/*`, `/oauth/*`, and `/.well-known/*` to Gateway.

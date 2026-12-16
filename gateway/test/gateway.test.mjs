@@ -96,7 +96,7 @@ test("gateway authenticates users, proxies owned sessions and protects Worker to
   const launchGateway = (extraEnv = {}) => {
     const child = spawn(process.execPath, ["src/index.mjs"], {
       cwd: new URL("..", import.meta.url),
-      env: { ...process.env, LIXH_BROWSER_GATEWAY_PORT: String(gatewayPort), LIXH_BROWSER_WORKER_URL: `http://127.0.0.1:${workerPort}`, LIXH_BROWSER_WORKER_TOKEN: "worker-secret", LIXH_BROWSER_BOOTSTRAP_USERNAME: "admin", LIXH_BROWSER_BOOTSTRAP_PASSWORD: "admin-password-strong", LIXH_BROWSER_RESOURCE_AUDIENCE: "https://resource.example/mcp", LIXH_BROWSER_OAUTH_ISSUER: "https://resource.example", LIXH_BROWSER_OAUTH_CIMD_ALLOWED_HOSTS: "chatgpt.com", LIXH_BROWSER_MAX_ACTIVE_SESSIONS_PER_USER: "2", ...extraEnv },
+      env: { ...process.env, LIXH_BROWSER_GATEWAY_PORT: String(gatewayPort), LIXH_BROWSER_WORKER_URL: `http://127.0.0.1:${workerPort}`, LIXH_BROWSER_WORKER_TOKEN: "worker-secret", LIXH_BROWSER_BOOTSTRAP_USERNAME: "admin", LIXH_BROWSER_BOOTSTRAP_PASSWORD: "admin-password-strong", LIXH_BROWSER_CONSOLE_ORIGIN: `http://127.0.0.1:${gatewayPort}`, LIXH_BROWSER_RESOURCE_AUDIENCE: "https://resource.example/mcp", LIXH_BROWSER_OAUTH_ISSUER: "https://resource.example", LIXH_BROWSER_OAUTH_CIMD_ALLOWED_HOSTS: "chatgpt.com", LIXH_BROWSER_MAX_ACTIVE_SESSIONS_PER_USER: "2", ...extraEnv },
       stdio: ["ignore", "pipe", "pipe"]
     });
     child.diagnosticOutput = "";
@@ -146,6 +146,23 @@ test("gateway authenticates users, proxies owned sessions and protects Worker to
   assert.equal(unauthenticatedAuthorization.headers.get("cache-control"), "no-store");
   const wrongSchemeLogin = await fetch(base + "/api/auth/login", { method: "POST", headers: { origin: base.replace("http://", "https://"), "content-type": "application/json" }, body: JSON.stringify({ password: "admin-password-strong" }) });
   assert.equal(wrongSchemeLogin.status, 403, "same host with a different origin scheme must be rejected");
+  const hostileOriginLogin = await fetch(base + "/api/auth/login", {
+    method: "POST",
+    headers: { origin: "https://attacker.example", "content-type": "application/json" },
+    body: JSON.stringify({ password: "admin-password-strong" })
+  });
+  assert.equal(hostileOriginLogin.status, 403, "an Origin outside the configured public Console origin must be rejected");
+  const missingOriginLogin = await fetch(base + "/api/auth/login", {
+    method: "POST", headers: { "content-type": "application/json" },
+    body: JSON.stringify({ password: "admin-password-strong" })
+  });
+  assert.equal(missingOriginLogin.status, 403, "browser login mutations must reject missing Origin");
+  const hostileHostLogin = await fetch(base + "/api/auth/login", {
+    method: "POST",
+    headers: { origin, host: "attacker.example", "content-type": "application/json" },
+    body: JSON.stringify({ password: "admin-password-strong" })
+  });
+  assert.equal(hostileHostLogin.status, 403, "the reverse proxy must preserve the configured public Host");
   const unauth = await fetch(base + "/api/lixh-browser/sessions");
   assert.equal(unauth.status, 401);
   const badLogin = await fetch(base + "/api/auth/login", { method: "POST", headers: { origin, "content-type": "application/json" }, body: JSON.stringify({ password: "wrong" }) });

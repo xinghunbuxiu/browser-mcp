@@ -17,6 +17,16 @@ const database = createDatabase(process.env.LIXH_BROWSER_DATABASE_URL);
 const bootstrapUsername = process.env.LIXH_BROWSER_BOOTSTRAP_USERNAME ?? "admin";
 const bootstrapPassword = process.env.LIXH_BROWSER_BOOTSTRAP_PASSWORD;
 const secureCookie = process.env.LIXH_BROWSER_COOKIE_SECURE === "true";
+const consoleOrigin = (() => {
+  try {
+    const value = new URL(process.env.LIXH_BROWSER_CONSOLE_ORIGIN ?? "");
+    const loopback = ["localhost", "127.0.0.1", "[::1]"].includes(value.hostname);
+    if ((value.protocol !== "https:" && !(value.protocol === "http:" && loopback))
+        || value.username || value.password || value.pathname !== "/" || value.search || value.hash) return null;
+    return value.origin;
+  } catch { return null; }
+})();
+if (!consoleOrigin) throw new Error("LIXH_BROWSER_CONSOLE_ORIGIN must be a canonical HTTPS origin (HTTP is allowed only for loopback development)");
 const resourceAudience = process.env.LIXH_BROWSER_RESOURCE_AUDIENCE ?? "";
 const oauthIssuer = process.env.LIXH_BROWSER_OAUTH_ISSUER ?? "";
 const cookieName = "lixh_browser_console";
@@ -120,11 +130,13 @@ async function userSession(req, pathname, method) {
 }
 function sameOrigin(req) {
   const origin = req.headers.origin;
-  if (!origin || !req.headers.host) return false;
+  const requestHost = req.headers.host;
+  if (!origin || !requestHost || !consoleOrigin) return false;
   try {
-    const parsed = new URL(origin);
-    const expectedProtocol = secureCookie ? "https:" : "http:";
-    return parsed.protocol === expectedProtocol && parsed.host === req.headers.host;
+    const parsedOrigin = new URL(origin);
+    const configured = new URL(consoleOrigin);
+    return parsedOrigin.origin === consoleOrigin
+      && requestHost.toLowerCase() === configured.host.toLowerCase();
   } catch { return false; }
 }
 function basicClientCredentials(req) {

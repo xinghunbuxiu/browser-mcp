@@ -20,6 +20,13 @@ A CI-only Compose override now points Squid at a controlled DNS resolver and red
 
 The proxy image build runs Squid's configuration parser before producing the runtime image. The DNS rebinding test exercises Squid's actual resolver, destination ACL and CONNECT path; it does not prove immunity to every DNS implementation flaw or every possible resolver/connection race.
 
+## Console origin, cookies and reverse-proxy trust
+
+- Gateway requires an explicit canonical `LIXH_BROWSER_CONSOLE_ORIGIN`; production uses the public HTTPS origin and local development may use HTTP only on loopback.
+- State-changing Console requests require an exact `Origin` match to this configured origin and a `Host` matching its configured host. An attacker-controlled request Host can no longer redefine the trusted Origin.
+- `X-Forwarded-Host` and `X-Forwarded-Proto` are not used as authentication or Origin trust inputs. The outer reverse proxy must preserve the public Host and enforce its own explicit Host allowlist.
+- Console session cookies remain `HttpOnly`, `SameSite=Lax`, and `Secure` when HTTPS is enabled. OAuth Bearer-token server-to-server requests do not require browser Origin headers.
+
 ## Process and storage isolation
 
 - Browser Runtime runs as the non-root `pwuser` account.
@@ -32,7 +39,7 @@ These container controls do not provide a separate kernel. Production deployment
 
 ## Remaining security work
 
-- Review Console CSRF, Origin, cookie and reverse-proxy trust assumptions against the final public hostname and ingress.
+- Validate configured Console origin and reverse-proxy Host preservation against the final public hostname and ingress; Gateway Origin/Host regression checks are covered by CI.
 - Review OAuth client metadata, token audience, resource and scope handling against the final ChatGPT connector registration.
 - Add production monitoring, secret rotation, database backup/restore drills and artifact retention controls.
 - Implement multi-worker routing only with explicit worker identity and ownership reconciliation; the current deployment uses one configured Runtime endpoint.
