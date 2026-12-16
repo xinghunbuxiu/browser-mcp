@@ -762,6 +762,55 @@ const server = createServer(async (req, res) => {
     );
     if (!ownership.rowCount) return json(res, 404, { error: "session not found" });
     const lifecycleState = ownership.rows[0].status;
+    if (session.suffix === "close" && req.method === "POST") {
+      let client;
+      try {
+        client = await database.pool.connect();
+        await client.query("BEGIN");
+        await client.query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", ["lixh-browser-runtime-inventory"]);
+        const current = await client.query(
+          "SELECT lifecycle_state AS status FROM browser_session_ownership WHERE worker_session_id = $1 AND user_id = $2 FOR UPDATE",
+          [session.id, user.id]
+        );
+        if (!current.rowCount) {
+          await client.query("COMMIT");
+          return json(res, 404, { error: "session not found" });
+        }
+        const status = current.rows[0].status;
+        if (status === "closed") {
+          await client.query("COMMIT");
+          return json(res, 200, { closed: true });
+        }
+        if (status === "lost" || status === "expired") {
+          await client.query(
+            "UPDATE browser_session_ownership SET lifecycle_state = 'closed', closed_at = now() WHERE worker_session_id = $1 AND user_id = $2 AND lifecycle_state = $3",
+            [session.id, user.id, status]
+          );
+          await client.query("COMMIT");
+          screenshotLastCapture.delete(session.id);
+          return json(res, 200, { closed: true });
+        }
+        if (status !== "active") {
+          await client.query("COMMIT");
+          return json(res, 404, { error: "session not found" });
+        }
+        const result = await callWorker(`/v1/sessions/${session.id}/close`, "POST");
+        if (result.status >= 200 && result.status < 300) {
+          await client.query(
+            "UPDATE browser_session_ownership SET lifecycle_state = 'closed', closed_at = now() WHERE worker_session_id = $1 AND user_id = $2 AND lifecycle_state = 'active'",
+            [session.id, user.id]
+          );
+          screenshotLastCapture.delete(session.id);
+        }
+        await client.query("COMMIT");
+        return json(res, result.status, result.data);
+      } catch (error) {
+        if (client) await client.query("ROLLBACK").catch(() => undefined);
+        throw error;
+      } finally {
+        client?.release();
+      }
+    }
     const artifactRequest = session.suffix.startsWith("artifacts");
     if (!artifactRequest && session.suffix !== "close" && lifecycleState !== "active") {
       return json(res, 404, { error: "session not found" });
@@ -840,14 +889,6 @@ const server = createServer(async (req, res) => {
       if (session.suffix === "actions" && req.method === "POST") {
         const body = await bodyJson(req);
         const result = await callSessionWorker(session.id, `/v1/sessions/${session.id}/actions`, "POST", body);
-        return json(res, result.status, result.data);
-      }
-      if (session.suffix === "close" && req.method === "POST") {
-        const result = await callSessionWorker(session.id, `/v1/sessions/${session.id}/close`, "POST");
-        if (result.status >= 200 && result.status < 300) {
-          await database.pool.query("UPDATE browser_session_ownership SET lifecycle_state = 'closed', closed_at = now() WHERE worker_session_id = $1 AND user_id = $2 AND lifecycle_state = 'active'", [session.id, user.id]);
-          screenshotLastCapture.delete(session.id);
-        }
         return json(res, result.status, result.data);
       }
     } catch (error) { return json(res, 502, { error: error.message }); }
