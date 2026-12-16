@@ -42,6 +42,9 @@ async function startWorker(port) {
         const inventoryData = await inventory.json();
         assert.equal(snapshot.workerInstanceId, inventoryData.workerInstanceId);
         assert.equal(snapshot.capacity.activeSessions, 0);
+        assert.deepEqual(snapshot.capacity.activeSessionsByEngine, { chromium: 0, webkit: 0 });
+        assert.equal(snapshot.healthThresholds.containerMemoryWarningPercent, 80);
+        assert.equal(snapshot.healthThresholds.containerMemoryCriticalPercent, 90);
         assert.equal(snapshot.contexts, 0);
         assert.equal(snapshot.tabs.active, 0);
         assert.ok(snapshot.process.memoryBytes.rss > 0);

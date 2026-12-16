@@ -12,7 +12,8 @@
 - Process PID, Node version, start time, uptime, Node RSS, V8 heap used/total, external memory and ArrayBuffers.
 - Linux cgroup v2 container memory current/limit/available, which includes the Node Runtime and its Chromium/WebKit child processes when they share the Runtime container. This is aggregate container memory, not per-browser-process attribution.
 - Chromium/WebKit state (`connected`, `starting`, `stopped`) and version when connected.
-- Active sessions, pending creates/closes, configured session maximum and remaining slots.
+- Active sessions by engine, pending creates/closes, configured session maximum and remaining slots.
+- Operator-configurable alert thresholds: container memory warning/critical defaults to 80%/90%; artifact-volume free-space warning/critical defaults to 15%/8%.
 - Active BrowserContexts (one per active session), active/pending tabs and active operations.
 - Active trace-recording/truncated session counts and active-session retained screenshot count.
 - Artifact-volume filesystem total/used/available bytes from `statfs`.
@@ -24,7 +25,10 @@
 - Screenshot counters cover active sessions only; closed archive inventory is not inferred.
 - `stopped` before first use is normal because engines launch on demand.
 - Readiness does not probe Egress destinations. A website outage or blocked destination must not make Runtime unready.
-- Outside Linux cgroup v2, aggregate container memory may be unavailable. These metrics complement, but do not replace, container CPU/memory limits, host monitoring or alerting.
+- Outside Linux cgroup v2, aggregate container memory may be unavailable.
+- Console raises advisory warnings for stale samples, active sessions whose engine is disconnected, configured memory/disk thresholds and exhausted session capacity. These are point-in-time UI alerts, not a durable alerting/notification service.
+- Thresholds can be changed with `LIXH_BROWSER_HEALTH_MEMORY_WARNING_PERCENT`, `LIXH_BROWSER_HEALTH_MEMORY_CRITICAL_PERCENT`, `LIXH_BROWSER_HEALTH_ARTIFACT_FREE_WARNING_PERCENT` and `LIXH_BROWSER_HEALTH_ARTIFACT_FREE_CRITICAL_PERCENT`. Invalid percentages or inverted warning/critical pairs fail Runtime startup rather than silently accepting unsafe settings.
+- These metrics complement, but do not replace, container CPU/memory limits, host monitoring or alerting.
 
 ## Access and sampling
 

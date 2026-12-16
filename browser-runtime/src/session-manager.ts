@@ -95,6 +95,19 @@ const MAX_SELECTOR_LENGTH = 256;
 const MAX_INPUT_LENGTH = 2_048;
 const ARTIFACT_ROOT = resolve(process.env.LIXH_BROWSER_ARTIFACT_DIR ?? "./private-artifacts");
 const ARTIFACT_RETENTION_MS = positiveIntegerSetting("LIXH_BROWSER_ARTIFACT_RETENTION_HOURS", 24) * 60 * 60 * 1000;
+function percentageSetting(name: string, fallback: number): number {
+  const raw = process.env[name];
+  if (raw === undefined || raw === "") return fallback;
+  const value = Number(raw);
+  if (!Number.isFinite(value) || value <= 0 || value > 100) throw new Error(`${name} must be a percentage greater than 0 and at most 100`);
+  return value;
+}
+const CONTAINER_MEMORY_WARNING_PERCENT = percentageSetting("LIXH_BROWSER_HEALTH_MEMORY_WARNING_PERCENT", 80);
+const CONTAINER_MEMORY_CRITICAL_PERCENT = percentageSetting("LIXH_BROWSER_HEALTH_MEMORY_CRITICAL_PERCENT", 90);
+const ARTIFACT_FREE_WARNING_PERCENT = percentageSetting("LIXH_BROWSER_HEALTH_ARTIFACT_FREE_WARNING_PERCENT", 15);
+const ARTIFACT_FREE_CRITICAL_PERCENT = percentageSetting("LIXH_BROWSER_HEALTH_ARTIFACT_FREE_CRITICAL_PERCENT", 8);
+if (CONTAINER_MEMORY_CRITICAL_PERCENT <= CONTAINER_MEMORY_WARNING_PERCENT) throw new Error("Container memory critical threshold must exceed warning threshold");
+if (ARTIFACT_FREE_CRITICAL_PERCENT >= ARTIFACT_FREE_WARNING_PERCENT) throw new Error("Artifact free-space critical threshold must be below warning threshold");
 
 export async function createDeviceContext(browser: Browser, profile: DeviceProfile): Promise<BrowserContext> {
   const descriptor = profile === "android" ? devices["Pixel 7"] : devices["iPhone 13"];
@@ -471,13 +484,14 @@ export class SessionManager {
       schemaVersion: 1, sampledAt: new Date().toISOString(), workerInstanceId,
       process: { pid: process.pid, nodeVersion: process.version, startedAt, uptimeSeconds: Math.floor(process.uptime()), memoryBytes: { rss: memory.rss, heapUsed: memory.heapUsed, heapTotal: memory.heapTotal, external: memory.external, arrayBuffers: memory.arrayBuffers } },
       browsers: browserEngines,
-      capacity: { maximumSessions: MAX_ACTIVE_SESSIONS, activeSessions: sessions.length, pendingCreates: this.pendingCreates, pendingCloses: this.pendingCloses, availableSessionSlots: Math.max(0, MAX_ACTIVE_SESSIONS - sessions.length - this.pendingCreates - this.pendingCloses) },
+      capacity: { maximumSessions: MAX_ACTIVE_SESSIONS, activeSessions: sessions.length, activeSessionsByEngine: { chromium: sessions.filter(session => session.engine === "chromium").length, webkit: sessions.filter(session => session.engine === "webkit").length }, pendingCreates: this.pendingCreates, pendingCloses: this.pendingCloses, availableSessionSlots: Math.max(0, MAX_ACTIVE_SESSIONS - sessions.length - this.pendingCreates - this.pendingCloses) },
       contexts: sessions.length,
       tabs: { active: sessions.reduce((total, session) => total + session.pages.size, 0), pendingCreations: sessions.reduce((total, session) => total + session.pendingTabs, 0), maximumPerSession: MAX_TABS_PER_SESSION },
       operations: { active: sessions.reduce((total, session) => total + session.activeOperations, 0) },
       tracing: { recordingSessions: sessions.filter(session => session.traceRecording).length, truncatedSessions: sessions.filter(session => session.traceTruncated).length, maximumEventsPerSession: MAX_TRACE_EVENTS, maximumArchiveBytes: MAX_TRACE_ARCHIVE_BYTES },
       screenshots: { retainedInActiveSessions: sessions.reduce((total, session) => total + session.screenshots.length, 0), maximumPerSession: MAX_SESSION_SCREENSHOTS },
       artifactFilesystem: filesystem,
+      healthThresholds: { containerMemoryWarningPercent: CONTAINER_MEMORY_WARNING_PERCENT, containerMemoryCriticalPercent: CONTAINER_MEMORY_CRITICAL_PERCENT, artifactFreeWarningPercent: ARTIFACT_FREE_WARNING_PERCENT, artifactFreeCriticalPercent: ARTIFACT_FREE_CRITICAL_PERCENT },
       containerMemory
     };
   }
