@@ -210,21 +210,49 @@ test("tab creation registration and active-tab fallback remain deterministic", {
 });
 
 
-test("a crashed last tab is replaced with a clean usable tab", { timeout: 120_000 }, async () => {
-  const testOnlyValidator = async input => ({ ok: true, url: new URL(input) });
-  const manager = new SessionManager(testOnlyValidator);
+test("a crashed last tab is replaced with a clean usable tab", { timeout: 60_000 }, async () => {
+  if (process.platform === "linux") await writeFile("/proc/self/coredump_filter", "0\\n");
+  const validator = async input => ({ ok: true, url: new URL(input) });
+  let capturedContext;
+  const contextFactory = async (browser, profile) => {
+    capturedContext = await createDeviceContext(browser, profile);
+    return capturedContext;
+  };
+  const manager = new SessionManager(validator, contextFactory);
   let session;
   try {
     session = await manager.create("android");
     const original = (await manager.listTabs(session.sessionId))[0];
-    assert.ok(original);
-    const originalPage = manager.sessions.get(session.sessionId).pages.get(original.tabId);
-    const cdp = await originalPage.context().newCDPSession(originalPage);
-    await cdp.send("Page.crash").catch(() => undefined);
+    const page = capturedContext.pages()[0];
+    await page.goto(fixtureUrl);
+    const cdp = await capturedContext.newCDPSession(page);
+    const browserCdp = await capturedContext.browser().newBrowserCDPSession();
+    await browserCdp.send("Target.setDiscoverTargets", { discover: true });
+    const { targetInfos } = await browserCdp.send("Target.getTargets");
+    const target = targetInfos.find(item => item.type === "page" && item.url === fixtureUrl);
+    assert.ok(target);
+    await cdp.send("Inspector.enable");
+    const crashSignal = new Promise(resolve => {
+      cdp.once("Inspector.targetCrashed", () => resolve("inspector"));
+      browserCdp.on("Target.targetCrashed", event => {
+        if (event.targetId === target.targetId) resolve("browser");
+      });
+    });
+    const pageCrashed = new Promise(resolve => page.once("crash", resolve));
+    void cdp.send("Page.crash").catch(() => undefined);
+    await Promise.race([
+      crashSignal,
+      new Promise((_, reject) => setTimeout(() => reject(new Error("renderer crash signal timed out")), 10_000))
+    ]);
+    await Promise.race([
+      pageCrashed,
+      new Promise((_, reject) => setTimeout(() => reject(new Error("Playwright crash event timed out")), 5_000))
+    ]);
+    await browserCdp.detach().catch(() => undefined);
 
     let tabs = [];
     for (let attempt = 0; attempt < 100; attempt += 1) {
-      tabs = await manager.listTabs(session.sessionId).catch(() => []);
+      tabs = await manager.listTabs(session.sessionId);
       if (tabs.length === 1 && tabs[0].tabId !== original.tabId) break;
       await new Promise(resolve => setTimeout(resolve, 50));
     }
