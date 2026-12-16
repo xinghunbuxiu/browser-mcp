@@ -102,3 +102,10 @@ The Runtime treats an externally closed BrowserContext or a disconnected shared 
 - Lost execution sessions are removed from Runtime inventory immediately; Gateway reconciliation then records them as `lost`.
 - Runtime attempts to persist the available timeline and diagnostics. A Playwright trace is not promised after the Browser process has disconnected or the context has already closed.
 - Finalization waits for operations already admitted by SessionManager before writing the archive.
+
+
+## Active-session screenshot retention
+
+Timeline screenshots are bounded while a BrowserContext is still active. The Runtime retains at most 100 step screenshots per session by default; the limit is injectable for tests. When the limit is exceeded, the oldest image is deleted and its timeline event is updated to `screenshotAvailable: false`. The closed-session manifest lists only screenshot files that remain on disk.
+
+This limit applies to explicit step screenshots. It does not impose a size limit on the Playwright trace ZIP; trace-size budgeting and rotation remain separate operational work.

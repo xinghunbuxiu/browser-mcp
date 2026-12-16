@@ -710,3 +710,34 @@ test("browser process disconnection removes and finalizes every owned session", 
     await manager.shutdown();
   }
 });
+
+
+test("active session screenshot artifacts remain bounded and manifest matches retained files", { timeout: 120_000 }, async () => {
+  const validator = async input => ({ ok: true, url: new URL(input) });
+  const manager = new SessionManager(validator, undefined, undefined, 30_000, 3);
+  let session;
+  try {
+    session = await manager.create("android");
+    for (let index = 0; index < 7; index += 1) {
+      const event = await manager.navigate(session.sessionId, `${fixtureUrl}retained-${index}`);
+      assert.equal(event.outcome, "success");
+    }
+
+    const active = manager.sessions.get(session.sessionId);
+    const screenshots = (await readdir(active.artifactDirectory)).filter(name => /^step-\d+\.png$/.test(name));
+    assert.equal(screenshots.length, 3, "only the configured number of screenshots may remain on disk");
+    assert.equal(active.screenshots.length, 3);
+    assert.deepEqual(active.events.map(event => event.screenshotAvailable), [false, false, false, false, true, true, true],
+      "timeline entries must indicate when their screenshot artifact has been pruned");
+
+    const closed = await manager.close(session.sessionId);
+    assert.equal(closed.closed, true);
+    const manifest = await manager.readArtifactManifest(session.sessionId);
+    assert.ok(manifest);
+    assert.equal(manifest.screenshots.length, 3, "the archive manifest must list only retained screenshots");
+    assert.equal(manifest.events.filter(event => event.screenshotAvailable).length, 3);
+  } finally {
+    if (session) await manager.close(session.sessionId).catch(() => undefined);
+    await manager.shutdown();
+  }
+});

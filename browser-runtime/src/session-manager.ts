@@ -67,6 +67,7 @@ type ActiveSession = SessionSummary & {
   elementReferences: Map<string, { pageId: string; documentVersion: number; attribute: string; value: string; tag: string; role: string; name: string }>;
   snapshotIds: Map<string, string>;
   navigationUncertainTabs: Set<string>;
+  screenshots: Array<{ sequence: number; name: string }>;
   pageCommandTail: Promise<void>;
 };
 
@@ -82,6 +83,7 @@ const MAX_TABS_PER_SESSION = positiveIntegerSetting("LIXH_BROWSER_MAX_TABS_PER_S
 const MAX_TIMELINE_EVENTS = 500;
 const MAX_DIAGNOSTIC_EVENTS = 300;
 const MAX_DIAGNOSTIC_TEXT = 500;
+const MAX_SESSION_SCREENSHOTS = 100;
 const NAVIGATION_TIMEOUT_MS = 30_000;
 const ACTION_TIMEOUT_MS = 10_000;
 const MAX_SELECTOR_LENGTH = 256;
@@ -142,10 +144,14 @@ export class SessionManager {
     private readonly urlValidator: typeof validateExternalUrl = validateExternalUrl,
     private readonly contextFactory: typeof createDeviceContext = createDeviceContext,
     private readonly artifactRoot: string = ARTIFACT_ROOT,
-    private readonly navigationTimeoutMs: number = NAVIGATION_TIMEOUT_MS
+    private readonly navigationTimeoutMs: number = NAVIGATION_TIMEOUT_MS,
+    private readonly maxSessionScreenshots: number = MAX_SESSION_SCREENSHOTS
   ) {
     if (!Number.isSafeInteger(navigationTimeoutMs) || navigationTimeoutMs < 1) {
       throw new Error("navigation timeout must be a positive integer");
+    }
+    if (!Number.isSafeInteger(maxSessionScreenshots) || maxSessionScreenshots < 1) {
+      throw new Error("session screenshot limit must be a positive integer");
     }
   }
 
@@ -172,6 +178,23 @@ export class SessionManager {
     if (session.navigationUncertainTabs.has(tabId)) {
       throw new Error("page navigation state is uncertain; start a new navigation before interacting with this tab");
     }
+  }
+
+  private async captureStepScreenshot(session: ActiveSession, page: Page, sequence: number): Promise<boolean> {
+    const name = `step-${sequence}.png`;
+    try {
+      await page.screenshot({ path: resolve(session.artifactDirectory, name), fullPage: false, animations: "disabled" });
+    } catch {
+      return false;
+    }
+    session.screenshots.push({ sequence, name });
+    while (session.screenshots.length > this.maxSessionScreenshots) {
+      const expired = session.screenshots.shift()!;
+      await rm(resolve(session.artifactDirectory, expired.name), { force: true }).catch(() => undefined);
+      const oldEvent = session.events.find(event => event.sequence === expired.sequence);
+      if (oldEvent) oldEvent.screenshotAvailable = false;
+    }
+    return true;
   }
 
   private async withPageCommand<T>(sessionId: string, operation: (session: ActiveSession) => Promise<T>): Promise<T> {
@@ -358,7 +381,7 @@ export class SessionManager {
         sessionId, profile, engine, browserVersion: browser.version(), createdAt: new Date().toISOString()
       };
       this.sessions.set(sessionId, {
-        ...summary, browser, context, pages, pageIds, activePageId, registerPage, artifactDirectory, events: [], diagnostics, sequence: 0, closing: false, activeOperations: 0, pendingTabs: 0, documentVersions, elementReferences, snapshotIds, navigationUncertainTabs, pageCommandTail: Promise.resolve()
+        ...summary, browser, context, pages, pageIds, activePageId, registerPage, artifactDirectory, events: [], diagnostics, sequence: 0, closing: false, activeOperations: 0, pendingTabs: 0, documentVersions, elementReferences, snapshotIds, navigationUncertainTabs, screenshots: [], pageCommandTail: Promise.resolve()
       });
       context.on("close", () => {
         const active = this.sessions.get(sessionId);
@@ -409,13 +432,7 @@ export class SessionManager {
         timeout: this.navigationTimeoutMs
       });
       session.navigationUncertainTabs.delete(tabId);
-      const screenshotPath = resolve(session.artifactDirectory, `step-${session.sequence + 1}.png`);
-      try {
-        await page.screenshot({ path: screenshotPath, fullPage: false, animations: "disabled" });
-        screenshotAvailable = true;
-      } catch {
-        // Navigation success is independent of optional timeline screenshot capture.
-      }
+      screenshotAvailable = await this.captureStepScreenshot(session, page, session.sequence + 1);
     } catch (error) {
       outcome = "failed";
       session.navigationUncertainTabs.add(tabId);
@@ -471,13 +488,7 @@ export class SessionManager {
       errorMessage = "browser history navigation failed or timed out; start a new navigation before interacting with this tab";
     }
     if (historyResponse) {
-      const screenshotPath = resolve(session.artifactDirectory, `step-${session.sequence + 1}.png`);
-      try {
-        await page.screenshot({ path: screenshotPath, fullPage: false, animations: "disabled" });
-        screenshotAvailable = true;
-      } catch {
-        // Keep successful history navigation successful when optional capture fails.
-      }
+      screenshotAvailable = await this.captureStepScreenshot(session, page, session.sequence + 1);
     }
     const event: TimelineEvent = {
       sequence: ++session.sequence,
