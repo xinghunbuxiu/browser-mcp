@@ -9,7 +9,8 @@ const metadata = {
   redirect_uris: ["https://chatgpt.com/connector_platform_oauth_redirect"],
   grant_types: ["authorization_code", "refresh_token", "urn:ietf:params:oauth:grant-type:jwt-bearer"],
   response_types: ["code"],
-  token_endpoint_auth_method: "none",
+  token_endpoint_auth_method: "private_key_jwt",
+  token_endpoint_auth_methods_supported: ["none", "private_key_jwt"],
   jwks_uri: "https://chatgpt.com/oauth/jwks.json"
 };
 
@@ -60,16 +61,23 @@ test("rejects a metadata document whose client identity or auth capabilities do 
     fetchImpl: async () => jsonResponse({ ...metadata, client_id: "https://other.example/client.json" })
   });
   await assert.rejects(resolver.resolve(clientId), /invalid_client/);
-  const confidentialAuthMethod = createCimdClientResolver({
+  const noPublicAuth = createCimdClientResolver({
     allowedHosts: ["chatgpt.com"],
-    fetchImpl: async () => jsonResponse({ ...metadata, token_endpoint_auth_method: "private_key_jwt" })
+    fetchImpl: async () => jsonResponse({
+      ...metadata,
+      token_endpoint_auth_method: "private_key_jwt",
+      token_endpoint_auth_methods_supported: ["private_key_jwt"]
+    })
   });
-  await assert.rejects(confidentialAuthMethod.resolve(clientId), /invalid_client/);
-  const missingAuthMethod = createCimdClientResolver({
+  await assert.rejects(noPublicAuth.resolve(clientId), /invalid_client/);
+  const missingAuthCapabilities = createCimdClientResolver({
     allowedHosts: ["chatgpt.com"],
-    fetchImpl: async () => { const { token_endpoint_auth_method, ...withoutMethod } = metadata; return jsonResponse(withoutMethod); }
+    fetchImpl: async () => {
+      const { token_endpoint_auth_method, token_endpoint_auth_methods_supported, ...withoutAuth } = metadata;
+      return jsonResponse(withoutAuth);
+    }
   });
-  await assert.rejects(missingAuthMethod.resolve(clientId), /invalid_client/);
+  await assert.rejects(missingAuthCapabilities.resolve(clientId), /invalid_client/);
 });
 
 test("rejects redirects, non-JSON and oversized metadata documents", async () => {

@@ -53,7 +53,9 @@ function validateMetadata(clientId, metadata) {
       || !metadata.grant_types.includes("authorization_code")
       || !metadata.grant_types.includes("refresh_token")
       || !Array.isArray(metadata.response_types) || !metadata.response_types.includes("code")
-      || metadata.token_endpoint_auth_method !== "none") {
+      || !(metadata.token_endpoint_auth_method === "none"
+        || (Array.isArray(metadata.token_endpoint_auth_methods_supported)
+          && metadata.token_endpoint_auth_methods_supported.includes("none")))) {
     throw new Error("invalid_client");
   }
   return Object.freeze({
