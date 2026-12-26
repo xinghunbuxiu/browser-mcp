@@ -4,14 +4,19 @@ set -euo pipefail
 compose=(docker compose --env-file deploy/.env -f deploy/compose.yaml -f deploy/compose.dns-rebinding.yaml)
 backup_dir="$(mktemp -d)"
 restore_db="lixh-restore-smoke-db-$$"
-restore_volume="lixh-restore-smoke-artifacts-$$"
+restore_volume="lixh-restore-smoke-artifacts-$"
+services_stopped=0
 cleanup() {
+  if [ "$services_stopped" -eq 1 ]; then
+    "${compose[@]}" up -d >/dev/null 2>&1 || true
+  fi
   docker rm -f "$restore_db" >/dev/null 2>&1 || true
   docker volume rm "$restore_volume" >/dev/null 2>&1 || true
   rm -rf "$backup_dir"
 }
 trap cleanup EXIT
 
+services_stopped=1
 "${compose[@]}" stop console mcp gateway browser-runtime
 
 "${compose[@]}" exec -T database \
@@ -85,4 +90,5 @@ fi
 printf 'Backup/restore drill passed: PostgreSQL restored with %s active administrator(s); Runtime artifact file checksums match.\n' "$admin_count"
 
 "${compose[@]}" up -d
+services_stopped=0
 printf 'Original Compose services restarted after isolated restore validation.\n'
