@@ -120,6 +120,8 @@ jobs:
       - name: Exercise login, browser navigation, egress and screenshot through Console
         run: node deploy/smoke-test.mjs
       - name: Verify PostgreSQL and Runtime artifact backup/restore
+        env:
+          LIXH_BROWSER_DNS_REBINDING_COMPOSE: "1"
         run: bash deploy/backup-restore-smoke.sh
       - name: Show service logs on failure
         if: failure()
