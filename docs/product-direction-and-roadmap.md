@@ -63,7 +63,10 @@ Exit criteria: profile lifecycle and threat model are documented and tested befo
 - Add operational health, resource usage and capacity visibility.
 - [x] Verify ordinary DNS forwarding and real Squid DNS rebinding behavior in the isolated Compose CI stack (public CONNECT 200, rebound loopback CONNECT 403); this is not a full DNS implementation or connection-race audit.
 - [x] Pin Console CSRF Origin checks to the configured public origin and validate the preserved Host; forwarded host/protocol headers are not trusted.
-- Add backup/restore drills and secret rotation procedures.
+- [x] Add self-service password change with current-password verification, session/OAuth grant revocation, browser-session closure and forced reauthentication.
+- [x] Document PostgreSQL, Gateway–Runtime token, confidential OAuth client and account password rotation procedures.
+- [x] Add a non-destructive isolated PostgreSQL + Runtime artifact restore-drill script with checksum verification.
+- [ ] Execute the restore drill against an isolated test deployment and record the measured recovery result; the script has not yet been run against a live Compose stack.
 Exit criteria: failures can be investigated, resource limits are visible and operational recovery is repeatable.
 
 ### Stage 5 — Optional capability modules
