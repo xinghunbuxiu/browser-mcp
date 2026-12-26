@@ -375,4 +375,4 @@ const rotatedIdentity = await httpCall("/api/auth/me", "GET", rotatedCookie);
 if (JSON.parse(rotatedIdentity.body.toString("utf8")).authenticated !== true) {
   throw new Error("New password could not establish an authenticated Console session");
 }
-process.stdout.write("Compose E2E passed: password change -> revoke old Console/OAuth credentials -> authenticate with new password.\\n");
+process.stdout.write("Compose E2E passed: password change -> revoke old Console/OAuth credentials -> authenticate with new password.\n");
