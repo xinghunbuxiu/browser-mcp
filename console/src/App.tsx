@@ -95,6 +95,10 @@ export default function App() {
   const [runtimeHealthError, setRuntimeHealthError] = useState("");
   const [username, setUsername] = useState("admin");
   const [password, setPassword] = useState("");
+  const [showPasswordChange, setShowPasswordChange] = useState(false);
+  const [currentPassword, setCurrentPassword] = useState("");
+  const [newPassword, setNewPassword] = useState("");
+  const [confirmNewPassword, setConfirmNewPassword] = useState("");
   const [authorizationReturnTo] = useState(authorizationReturnTarget);
   const [profile, setProfile] = useState<Profile>("android");
   const [address, setAddress] = useState("https://example.com/");
@@ -163,6 +167,7 @@ export default function App() {
   useEffect(() => {
     fetch("/api/auth/me", { credentials: "same-origin" }).then(r => r.json()).then(async d => {
       setAuthenticated(!!d.authenticated);
+      if (d.user?.username) setUsername(d.user.username);
       if (d.authenticated) {
         const r = await request("/sessions");
         const first = r.sessions?.find((session: { status?: string }) => session.status === "active");
@@ -175,6 +180,30 @@ export default function App() {
     }).catch(() => setAuthenticated(false));
   }, []);
   async function login(e: FormEvent) { e.preventDefault(); await run(async () => { await request("/auth/login", { method: "POST", body: JSON.stringify({ username, password }) }); setPassword(""); if (authorizationReturnTo) { window.location.replace(authorizationReturnTo); return; } setAuthenticated(true); await refreshArchives(1); setNotice("登录成功"); }); }
+  async function changePassword(e: FormEvent) {
+    e.preventDefault();
+    if (newPassword !== confirmNewPassword) { setNotice("两次输入的新密码不一致"); return; }
+    await run(async () => {
+      await request("/auth/password", {
+        method: "POST",
+        body: JSON.stringify({ currentPassword, newPassword })
+      });
+      setCurrentPassword("");
+      setNewPassword("");
+      setConfirmNewPassword("");
+      setShowPasswordChange(false);
+      setPassword("");
+      setAuthenticated(false);
+      setSessionId("");
+      setEvents([]);
+      setDiagnostics([]);
+      setTabs([]);
+      setArchives([]);
+      setTraceManifest(null);
+      resetTraceView();
+      setNotice("密码已更新，请使用新密码重新登录");
+    });
+  }
   async function logout() { await run(async () => { await request("/auth/logout", { method: "POST" }); setAuthenticated(false); setSessionId(""); setEvents([]); setDiagnostics([]); setTabs([]); setArchives([]); setTraceManifest(null); resetTraceView(); }); }
   async function run(task: () => Promise<void>) { setBusy(true); setNotice(""); try { await task(); } catch (e) { setNotice(e instanceof Error ? e.message : "操作失败"); } finally { setBusy(false); } }
   async function refreshArchives(page = 1) {
@@ -257,7 +286,8 @@ export default function App() {
   if (authenticated === null) return <main className="shell"><div className="auth-loading">正在验证登录状态…</div></main>;
   if (!authenticated) return <main className="shell auth-shell"><form className="login-card" onSubmit={login}><div className="brand-mark">L</div><div className="eyebrow">LIXH BROWSER CLOUD</div><h1>登录控制台</h1><p>使用账户凭据访问云端浏览器。</p><label>用户名<input type="text" value={username} onChange={e => setUsername(e.target.value)} autoComplete="username" required /></label><label>密码<input type="password" value={password} onChange={e => setPassword(e.target.value)} autoComplete="current-password" required /></label><button className="primary" disabled={busy || !password}>登录</button>{notice && <div className="auth-error">{notice}</div>}</form></main>;
   return <main className="shell">
-    <header className="topbar"><a className="brand"><span className="brand-mark">L</span><span>Lixh Browser <small>CLOUD BROWSER</small></span></a><div className="top-status"><span className="status-dot"/>{sessionId ? "会话已建立" : "等待连接"}<span className="divider"/> <ShieldCheck size={15}/> 安全网关 <button className="logout-button" onClick={logout} disabled={busy}>退出</button></div></header>
+    <header className="topbar"><a className="brand"><span className="brand-mark">L</span><span>Lixh Browser <small>CLOUD BROWSER</small></span></a><div className="top-status"><span className="status-dot"/>{sessionId ? "会话已建立" : "等待连接"}<span className="divider"/> <ShieldCheck size={15}/> 安全网关 <button className="logout-button" onClick={() => { setNotice(""); setShowPasswordChange(true); }} disabled={busy}>修改密码</button><button className="logout-button" onClick={logout} disabled={busy}>退出</button></div></header>
+    {showPasswordChange && <div className="password-dialog-backdrop"><form className="password-dialog" onSubmit={changePassword}><div className="password-dialog-heading"><div><div className="eyebrow">ACCOUNT SECURITY</div><h2>修改登录密码</h2></div><button type="button" className="logout-button" onClick={() => setShowPasswordChange(false)} disabled={busy}>取消</button></div><p>修改后将退出所有控制台登录，并撤销此账户的 OAuth 授权与活动浏览器会话。</p><label>当前密码<input type="password" autoComplete="current-password" value={currentPassword} onChange={e => setCurrentPassword(e.target.value)} required maxLength={1024}/></label><label>新密码（至少 12 个字符）<input type="password" autoComplete="new-password" value={newPassword} onChange={e => setNewPassword(e.target.value)} required minLength={12} maxLength={1024}/></label><label>确认新密码<input type="password" autoComplete="new-password" value={confirmNewPassword} onChange={e => setConfirmNewPassword(e.target.value)} required minLength={12} maxLength={1024}/></label>{notice && <div className="auth-error">{notice}</div>}<button className="primary" disabled={busy || !currentPassword || newPassword.length < 12 || newPassword !== confirmNewPassword}>更新密码并重新登录</button></form></div>}
     <section className="workspace">
       <aside className="sidebar"><div className="side-heading">运行环境</div><button className={profile === "android" ? "device active" : "device"} onClick={() => setProfile("android")}><Smartphone/><span><b>Android 模拟</b><small>Chromium · Pixel 7</small></span></button><button className={profile === "iphone" ? "device active" : "device"} onClick={() => setProfile("iphone")}><TabletSmartphone/><span><b>iPhone 模拟</b><small>WebKit · iPhone 13</small></span></button><div className="side-note"><ShieldCheck size={16}/><span>独立浏览上下文<br/>Cookie / Storage 隔离</span></div><div className="session-card"><div className="side-heading">当前会话</div><div className="session-id">{sessionId || "尚未创建"}</div><button className="outline full" disabled={busy || !sessionId} onClick={closeSession}><X size={14}/> 关闭会话</button></div></aside>
       <section className="main-panel"><div className="page-title"><div><div className="eyebrow">REMOTE BROWSER SESSION</div><h1>云端浏览器</h1><p>在 PC 浏览器中创建并管理隔离的移动浏览会话。</p></div><button className="primary" disabled={busy || !!sessionId} onClick={createSession}><Play size={15}/> 创建会话</button></div>
