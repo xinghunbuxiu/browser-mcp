@@ -27,7 +27,7 @@ Vite listens on `127.0.0.1:4173` and proxies `/api` to Gateway at `127.0.0.1:431
 ## Included functionality
 
 - Administrator login using the Gateway's HttpOnly session cookie.
-- Android/Chromium (Pixel 7 profile) and iPhone/WebKit (iPhone 13 profile) emulation.
+- Desktop Chromium at 1440 × 1000, iPad/WebKit, Android/Chromium (Pixel 7) and iPhone/WebKit (iPhone 13) profiles.
 - Create and close isolated browser sessions.
 - Navigate, use back/forward history, and manage tabs.
 - View the active page through authenticated JPEG screenshot polling every 1.5 seconds. This is periodic image refresh, not a video stream or WebRTC.
@@ -38,7 +38,7 @@ The browser UI never receives the Browser Runtime bearer token. All browser oper
 
 ## Runtime limitations
 
-- Device profiles emulate browser characteristics; they are not physical Android/iOS devices or WeChat clients.
+- Desktop uses a fixed 1440 × 1000 viewport. iPad and mobile profiles emulate browser characteristics; they are not physical devices or WeChat clients.
 - Browser sessions currently live in the Browser Runtime process. Gateway persists ownership metadata, but a Runtime restart can invalidate active browser contexts.
 - Screenshot polling is not a continuous video stream.
 - BrowserContext isolation is not an OS/container security boundary. Production deployment requires infrastructure-level isolation and network egress controls.
