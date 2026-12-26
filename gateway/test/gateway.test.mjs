@@ -695,12 +695,7 @@ test("gateway authenticates users, proxies owned sessions and protects Worker to
   assert.equal(closeLostSession.status, 200, "the owner must be able to close a lost session without contacting Runtime");
   const afterClosingLostSession = await fetch(base + "/api/lixh-browser/sessions", { headers });
   assert.deepEqual((await afterClosingLostSession.json()).sessions, []);
-  const logout = await fetch(base + "/api/auth/logout", { method: "POST", headers });
-  assert.equal(logout.status, 200);
-  const afterLogout = await fetch(base + "/api/lixh-browser/sessions", { headers: { cookie } });
-  assert.equal(afterLogout.status, 401);
-
-  // Disabling an OAuth client must revoke every token family and consent
+// Disabling an OAuth client must revoke every token family and consent
   // through the public Gateway administration API, not only in Store tests.
   const disabledClientResponse = await fetch(base + "/api/admin/oauth-clients/" + oauthClient.id + "/status", {
     method: "PATCH", headers,
@@ -731,6 +726,11 @@ test("gateway authenticates users, proxies owned sessions and protects Worker to
   assert.equal(disabledRefreshToken.status, 401);
   assert.equal((await disabledRefreshToken.json()).error, "invalid_client",
     "refresh tokens belonging to a disabled OAuth client must not be rotated");
+
+  const logout = await fetch(base + "/api/auth/logout", { method: "POST", headers });
+  assert.equal(logout.status, 200);
+  const afterLogout = await fetch(base + "/api/lixh-browser/sessions", { headers: { cookie } });
+  assert.equal(afterLogout.status, 401);
 
   for (let i = 0; i < 8; i++) {
     const attempt = await fetch(base + "/api/auth/login", {
