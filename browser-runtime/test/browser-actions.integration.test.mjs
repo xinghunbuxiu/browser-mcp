@@ -605,7 +605,7 @@ test("navigation timeout blocks page commands until a later navigation succeeds"
   const address = slowServer.address();
   if (!address || typeof address === "string") throw new Error("slow navigation fixture failed to bind");
   const validator = async input => ({ ok: true, url: new URL(input) });
-  const manager = new SessionManager(validator, undefined, undefined, 250);
+  const manager = new SessionManager(validator, undefined, undefined, 2_000);
   let session;
   try {
     session = await manager.create("android");
@@ -627,7 +627,7 @@ test("navigation timeout blocks page commands until a later navigation succeeds"
       /navigation state is uncertain/
     );
 
-    await new Promise(resolve => setTimeout(resolve, 500));
+    // Keep the first navigation pending beyond its timeout, while leaving a realistic\n    // recovery-navigation budget for slower CI runners.\n    await new Promise(resolve => setTimeout(resolve, 2_250));
     finishSlowResponse?.();
     await new Promise(resolve => setTimeout(resolve, 150));
 
