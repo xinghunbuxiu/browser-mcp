@@ -12,9 +12,9 @@ cleanup() {
 }
 trap cleanup EXIT
 
-"\${compose[@]}" stop console mcp gateway browser-runtime
+"${compose[@]}" stop console mcp gateway browser-runtime
 
-"\${compose[@]}" exec -T database \
+"${compose[@]}" exec -T database \
   pg_dump -U lixh_browser -d lixh_browser -Fc > "$backup_dir/database.dump"
 
 artifact_volume="$(docker volume ls -q --filter label=com.docker.compose.volume=worker-artifacts)"
