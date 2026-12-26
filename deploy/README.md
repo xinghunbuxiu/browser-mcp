@@ -25,6 +25,10 @@ Set `LIXH_BROWSER_CONSOLE_ORIGIN` to the exact public HTTPS origin (scheme, host
 
 This keeps browser login cookies, OAuth endpoints and MCP on one public origin. Configure the outer HTTPS proxy to preserve the original `Host` and set `X-Forwarded-Proto: https`. Do not publish Gateway, MCP, Browser Runtime, PostgreSQL, or the egress proxy directly.
 
+## Backup and restore
+
+Before relying on a single-host deployment, configure encrypted off-host backups for PostgreSQL and the Runtime artifact volume. Follow [backup-restore.md](backup-restore.md) for the maintenance-window procedure and a destructive restore drill. Keep deployment secrets separately in a secret manager; do not store the production `.env` beside unencrypted database dumps.
+
 ## End-to-end validation
 
 The GitHub Actions `deployment-e2e` job builds and starts this Compose stack with isolated CI secrets, then verifies:
