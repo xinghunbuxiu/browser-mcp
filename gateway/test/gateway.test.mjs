@@ -700,6 +700,38 @@ test("gateway authenticates users, proxies owned sessions and protects Worker to
   const afterLogout = await fetch(base + "/api/lixh-browser/sessions", { headers: { cookie } });
   assert.equal(afterLogout.status, 401);
 
+  // Disabling an OAuth client must revoke every token family and consent
+  // through the public Gateway administration API, not only in Store tests.
+  const disabledClientResponse = await fetch(base + "/api/admin/oauth-clients/" + oauthClient.id + "/status", {
+    method: "PATCH", headers,
+    body: JSON.stringify({ status: "disabled" })
+  });
+  assert.equal(disabledClientResponse.status, 200);
+  assert.equal((await disabledClientResponse.json()).client.status, "disabled");
+
+  const disabledAccessTokenValidation = await fetch(base + "/api/oauth/validate", { headers: oauthHeaders });
+  assert.equal(disabledAccessTokenValidation.status, 401);
+  assert.equal((await disabledAccessTokenValidation.json()).active, false,
+    "access tokens issued to a disabled OAuth client must immediately become inactive");
+
+  const disabledClientApiAccess = await fetch(base + "/api/lixh-browser/sessions", { headers: oauthHeaders });
+  assert.equal(disabledClientApiAccess.status, 401,
+    "a previously issued access token must no longer authorize Gateway APIs after client disablement");
+
+  const disabledRefreshToken = await fetch(base + "/oauth/token", {
+    method: "POST",
+    headers: { "content-type": "application/x-www-form-urlencoded" },
+    body: new URLSearchParams({
+      grant_type: "refresh_token",
+      client_id: oauthClient.id,
+      refresh_token: initialTokens.refresh_token,
+      resource: "https://resource.example/mcp"
+    })
+  });
+  assert.equal(disabledRefreshToken.status, 401);
+  assert.equal((await disabledRefreshToken.json()).error, "invalid_client",
+    "refresh tokens belonging to a disabled OAuth client must not be rotated");
+
   for (let i = 0; i < 8; i++) {
     const attempt = await fetch(base + "/api/auth/login", {
       method: "POST",
