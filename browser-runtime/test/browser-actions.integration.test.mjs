@@ -627,7 +627,9 @@ test("navigation timeout blocks page commands until a later navigation succeeds"
       /navigation state is uncertain/
     );
 
-    // Keep the first navigation pending beyond its timeout, while leaving a realistic\n    // recovery-navigation budget for slower CI runners.\n    await new Promise(resolve => setTimeout(resolve, 2_250));
+    // Keep the first navigation pending beyond its timeout, while leaving a realistic
+    // recovery-navigation budget for slower CI runners.
+    await new Promise(resolve => setTimeout(resolve, 2_250));
     finishSlowResponse?.();
     await new Promise(resolve => setTimeout(resolve, 150));
 
