@@ -105,8 +105,6 @@ This is a self-service change flow, not an administrator-forced reset for a user
 
 - Backup encryption keys are not managed by this Compose stack. Follow the external KMS/backup provider's key rotation and re-encryption procedure, retain recovery access to old keys for backups still encrypted with them, and test a restore before retiring an old key.
 - Do not rotate OAuth issuer/resource audience or public Console origin as if they were secrets. Such changes affect client registration, token audience and redirect/Origin validation and require a separate migration plan.
-- Backup encryption keys are not managed by this Compose stack. Follow the external KMS/backup provider's key rotation and re-encryption procedure, retain recovery access to old keys for backups still encrypted with them, and test a restore before retiring an old key.
-- Do not rotate OAuth issuer/resource audience or public Console origin as if they were secrets. Such changes affect client registration, token audience and redirect/Origin validation and require a separate migration plan.
 
 ## Completion record
 
