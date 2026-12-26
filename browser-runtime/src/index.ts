@@ -91,8 +91,8 @@ const server = createServer(async (req, res) => {
   if (req.method === "POST" && url.pathname === "/v1/sessions") {
     try {
       const body = await readJson(req) as { profile?: unknown };
-      if (body.profile !== "android" && body.profile !== "iphone") {
-        send(res, 400, { error: "profile must be android or iphone" });
+      if (body.profile !== "android" && body.profile !== "iphone" && body.profile !== "desktop" && body.profile !== "ipad") {
+        send(res, 400, { error: "profile must be desktop, ipad, android or iphone" });
         return;
       }
       const session = await manager.create(body.profile as DeviceProfile);
