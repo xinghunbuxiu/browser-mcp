@@ -4,14 +4,14 @@ set -euo pipefail
 compose=(docker compose --env-file deploy/.env -f deploy/compose.yaml -f deploy/compose.dns-rebinding.yaml)
 backup_dir="$(mktemp -d)"
 restore_db="lixh-restore-smoke-db-$$"
-restore_volume="lixh-restore-smoke-artifacts-$"
+restore_volume=""
 services_stopped=0
 cleanup() {
   if [ "$services_stopped" -eq 1 ]; then
     "${compose[@]}" up -d >/dev/null 2>&1 || true
   fi
   docker rm -f "$restore_db" >/dev/null 2>&1 || true
-  docker volume rm "$restore_volume" >/dev/null 2>&1 || true
+  if [ -n "$restore_volume" ]; then docker volume rm "$restore_volume" >/dev/null 2>&1 || true; fi
   rm -rf "$backup_dir"
 }
 trap cleanup EXIT
@@ -70,7 +70,7 @@ if [ "$admin_count" -lt 1 ]; then
   exit 1
 fi
 
-docker volume create "$restore_volume" >/dev/null
+restore_volume="$(docker volume create --label purpose=lixh-restore-smoke)"
 docker run --rm \
   -v "$restore_volume:/data" \
   -v "$backup_dir:/backup:ro" \
