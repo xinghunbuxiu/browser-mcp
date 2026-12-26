@@ -33,9 +33,21 @@ docker compose -f compose.yaml stop console mcp gateway browser-runtime
 docker compose -f compose.yaml exec -T database \
   pg_dump -U lixh_browser -d lixh_browser -Fc > "$backup_dir/database.dump"
 
-artifact_volume="$(docker volume ls -q --filter label=com.docker.compose.volume=worker-artifacts)"
+runtime_container="$(docker compose -f compose.yaml ps -q browser-runtime)"
+if [ -z "$runtime_container" ]; then
+  echo "Could not identify the Compose Browser Runtime container" >&2
+  exit 1
+fi
+compose_project="$(docker inspect --format '{{ index .Config.Labels "com.docker.compose.project" }}' "$runtime_container")"
+if [ -z "$compose_project" ]; then
+  echo "Browser Runtime container is missing its Compose project label" >&2
+  exit 1
+fi
+artifact_volume="$(docker volume ls -q \
+  --filter "label=com.docker.compose.project=$compose_project" \
+  --filter label=com.docker.compose.volume=worker-artifacts)"
 if [ -z "$artifact_volume" ] || [ "$(printf '%s\n' "$artifact_volume" | wc -l | tr -d ' ')" != "1" ]; then
-  echo "Expected exactly one Compose worker-artifacts volume; found: $artifact_volume" >&2
+  echo "Expected exactly one worker-artifacts volume for Compose project $compose_project; found: $artifact_volume" >&2
   exit 1
 fi
 
