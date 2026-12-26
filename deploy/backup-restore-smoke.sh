@@ -83,3 +83,6 @@ if [ -z "$source_files" ] || [ "$source_files" != "$restored_files" ]; then
 fi
 
 printf 'Backup/restore drill passed: PostgreSQL restored with %s active administrator(s); Runtime artifact file checksums match.\n' "$admin_count"
+
+"${compose[@]}" up -d
+printf 'Original Compose services restarted after isolated restore validation.\n'
