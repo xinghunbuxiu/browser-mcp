@@ -33,7 +33,7 @@ docker compose -f compose.yaml stop console mcp gateway browser-runtime
 docker compose -f compose.yaml exec -T database \
   pg_dump -U lixh_browser -d lixh_browser -Fc > "$backup_dir/database.dump"
 
-runtime_container="$(docker compose -f compose.yaml ps -q browser-runtime)"
+runtime_container="$(docker compose -f compose.yaml ps -a -q browser-runtime)"
 if [ -z "$runtime_container" ]; then
   echo "Could not identify the Compose Browser Runtime container" >&2
   exit 1
@@ -109,7 +109,7 @@ docker compose -f compose.yaml exec -T database \
   pg_restore -U lixh_browser -d lixh_browser --clean --if-exists --no-owner \
   < "$backup_dir/database.dump"
 
-runtime_container="$(docker compose -f compose.yaml ps -q browser-runtime)"
+runtime_container="$(docker compose -f compose.yaml ps -a -q browser-runtime)"
 if [ -z "$runtime_container" ]; then
   echo "Could not identify the Compose Browser Runtime container" >&2
   exit 1
