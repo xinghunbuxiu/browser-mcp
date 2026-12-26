@@ -94,3 +94,14 @@
 .trace-structured-diagnosis{margin-top:10px;padding:11px 12px;border:1px solid #42516f;border-left:3px solid #8ca1dc;border-radius:7px;background:#111d32;display:grid;gap:7px}.trace-structured-heading{display:flex;align-items:center;justify-content:space-between;gap:8px}.trace-structured-heading b{font-size:10px;color:#dce5ff}.trace-structured-heading span{font-size:9px;color:#a9b7d0}.trace-structured-diagnosis p{margin:0;color:#d0daec;font-size:11px;line-height:1.6}.trace-structured-category{font-size:10px;color:#aebfe0}.trace-structured-evidence{display:grid;gap:5px;padding-top:6px;border-top:1px solid #293954}.trace-structured-evidence b{font-size:9px;color:#9fb0cb}.trace-structured-evidence small{font-size:9px;color:#899bb8;line-height:1.5;overflow-wrap:anywhere}.trace-structured-note{font-size:9px;color:#7587a5;line-height:1.5}
 
 .trace-evidence-row{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:4px 8px;padding:7px 0;border-top:1px solid #293954}.trace-evidence-row>span{grid-column:1/-1;color:#aebfe0;font-size:9px;font-weight:650;overflow-wrap:anywhere}.trace-evidence-row>small{color:#899bb8;font-size:9px;line-height:1.5}.trace-evidence-row button{justify-self:end;padding:3px 7px;border:1px solid #405575;border-radius:5px;background:#17243a;color:#b9c9e4;font-size:9px;cursor:pointer}.trace-diagnostic.focused{outline:1px solid #8ca1dc;background:#1b2b43;border-radius:5px;padding-left:7px;padding-right:7px;scroll-margin:18px}
+
+.password-dialog-backdrop{position:fixed;inset:0;z-index:1200;display:grid;place-items:center;padding:18px;background:rgba(3,8,16,.78);backdrop-filter:blur(5px)}
+.password-dialog{display:grid;gap:13px;width:min(100%,440px);padding:22px;border:1px solid #34445f;border-radius:12px;background:#111c2d;box-shadow:0 24px 80px #0009}
+.password-dialog-heading{display:flex;align-items:center;justify-content:space-between;gap:12px}
+.password-dialog-heading h2{margin:5px 0 0;color:#e4ecf9;font-size:18px}
+.password-dialog>p{margin:0;color:#93a3bc;font-size:11px;line-height:1.7}
+.password-dialog>label{display:grid;gap:6px;color:#aebbd0;font-size:11px}
+.password-dialog>label input{width:100%;box-sizing:border-box;padding:10px 11px;border:1px solid #34445f;border-radius:6px;background:#0b1423;color:#e0eaff;font:inherit;outline:none}
+.password-dialog>label input:focus{border-color:#7599d4;box-shadow:0 0 0 2px #7599d433}
+.password-dialog>.primary{justify-content:center}
+@media(max-width:600px){.password-dialog{padding:17px}.top-status{gap:6px}}
