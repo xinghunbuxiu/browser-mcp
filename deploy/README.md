@@ -29,7 +29,7 @@ This keeps browser login cookies, OAuth endpoints and MCP on one public origin. 
 
 Before relying on a single-host deployment, configure encrypted off-host backups for PostgreSQL and the Runtime artifact volume. Follow [backup-restore.md](backup-restore.md) for the maintenance-window procedure and a destructive restore drill. Keep deployment secrets separately in a secret manager; do not store the production `.env` beside unencrypted database dumps.
 
-Follow [secret-rotation.md](secret-rotation.md) for the current PostgreSQL, Gateway–Runtime token and confidential OAuth client rotation procedures, including the administrator-password limitation.
+Follow [secret-rotation.md](secret-rotation.md) for PostgreSQL, Gateway–Runtime token, confidential OAuth client and account password rotation procedures.
 
 ## End-to-end validation
 
@@ -41,8 +41,9 @@ The GitHub Actions `deployment-e2e` job builds and starts this Compose stack wit
 4. MCP Streamable HTTP initialization and browser-tool discovery.
 5. Authenticated MCP calls to create a browser session, navigate to an HTTPS page through the egress proxy, capture a JPEG screenshot and close the session.
 6. Direct Console-to-Gateway browser session operations.
+7. Self-service password change, revocation of the old Console session and OAuth access token, rejection of the old password, and successful reauthentication with the new password.
 
-The test removes all containers, networks and volumes after completion. It does not deploy to a public domain or preserve CI data.
+The test removes all containers, networks and volumes after completion. It does not deploy to a public domain or preserve CI data. The separate [backup-restore-smoke.sh](backup-restore-smoke.sh) drill restores PostgreSQL and Runtime artifacts into isolated temporary resources; it is currently a manually run test procedure, not part of the CI workflow.
 
 ## Network boundaries
 
