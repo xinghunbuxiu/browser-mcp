@@ -72,6 +72,65 @@ export function createAuthStore(pool) {
       return result.rows;
     },
 
+    async changePassword(userId, currentPassword, newPassword, actorUserId) {
+      if (typeof currentPassword !== "string" || currentPassword.length < 1 || currentPassword.length > 1024) {
+        throw new Error("Current password is required");
+      }
+      if (typeof newPassword !== "string" || newPassword.length < 12 || newPassword.length > 1024) {
+        throw new Error("New password must be 12-1024 characters");
+      }
+      const client = await pool.connect();
+      try {
+        await client.query("BEGIN");
+        const account = await client.query(
+          "SELECT id, password_hash FROM app_users WHERE id = $1 AND status = 'active' FOR UPDATE",
+          [userId]
+        );
+        if (!account.rowCount || !await verifyPassword(currentPassword, account.rows[0].password_hash)) {
+          throw new Error("Current password is incorrect");
+        }
+        if (await verifyPassword(newPassword, account.rows[0].password_hash)) {
+          throw new Error("New password must differ from the current password");
+        }
+        const passwordHash = await hashPassword(newPassword);
+        await client.query(
+          "UPDATE app_users SET password_hash = $2, updated_at = now() WHERE id = $1",
+          [userId, passwordHash]
+        );
+        await client.query(
+          "UPDATE gateway_login_sessions SET revoked_at = now() WHERE user_id = $1 AND revoked_at IS NULL",
+          [userId]
+        );
+        await client.query(
+          "UPDATE oauth_access_tokens SET revoked_at = now() WHERE user_id = $1 AND revoked_at IS NULL",
+          [userId]
+        );
+        await client.query(
+          "UPDATE oauth_refresh_tokens SET revoked_at = now() WHERE user_id = $1 AND revoked_at IS NULL",
+          [userId]
+        );
+        await client.query(
+          "UPDATE oauth_consents SET revoked_at = now() WHERE user_id = $1 AND revoked_at IS NULL",
+          [userId]
+        );
+        const closedSessions = await client.query(
+          "UPDATE browser_session_ownership SET lifecycle_state = 'closed', closed_at = now() WHERE user_id = $1 AND lifecycle_state = 'active' RETURNING worker_session_id",
+          [userId]
+        );
+        await client.query(
+          "INSERT INTO security_audit_events (actor_user_id, event_type, subject_type, subject_id, outcome, metadata) VALUES ($1, 'identity.user.password_changed', 'user', $2, 'success', $3::jsonb)",
+          [actorUserId, userId, JSON.stringify({ revokedLoginSessions: true, revokedOAuthGrants: true, closedBrowserSessions: closedSessions.rowCount })]
+        );
+        await client.query("COMMIT");
+        return { closedBrowserSessionIds: closedSessions.rows.map(row => row.worker_session_id) };
+      } catch (error) {
+        await client.query("ROLLBACK");
+        throw error;
+      } finally {
+        client.release();
+      }
+    },
+
     async createUser(username, password, actorUserId) {
       if (typeof username !== "string" || !/^[a-zA-Z0-9][a-zA-Z0-9._-]{2,63}$/.test(username)) {
         throw new Error("Username must be 3-64 characters using letters, numbers, dot, underscore or hyphen");
