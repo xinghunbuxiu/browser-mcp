@@ -2,6 +2,9 @@
 set -euo pipefail
 
 compose=(docker compose --env-file deploy/.env -f deploy/compose.yaml)
+if [ "${LIXH_BROWSER_DNS_REBINDING_COMPOSE:-0}" = "1" ]; then
+  compose+=(-f deploy/compose.dns-rebinding.yaml)
+fi
 backup_dir="$(mktemp -d)"
 restore_db="lixh-restore-smoke-db-$$"
 restore_volume=""
