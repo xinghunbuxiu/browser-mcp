@@ -605,7 +605,7 @@ const server = createServer(async (req, res) => {
     let createdWorkerSessionId;
     try {
       const body = await bodyJson(req);
-      if (body.profile !== "android" && body.profile !== "iphone") return json(res, 400, { error: "invalid profile" });
+      if (body.profile !== "android" && body.profile !== "iphone" && body.profile !== "desktop" && body.profile !== "ipad") return json(res, 400, { error: "invalid profile" });
       client = await database.pool.connect();
       await client.query("BEGIN");
       await client.query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", ["lixh-browser-runtime-inventory"]);
