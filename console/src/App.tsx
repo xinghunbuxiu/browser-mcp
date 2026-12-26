@@ -310,8 +310,16 @@ export default function App() {
               const image = event.currentTarget;
               const rect = image.getBoundingClientRect();
               if (!rect.width || !rect.height || !image.naturalWidth || !image.naturalHeight) return;
-              const x = Math.max(0, Math.min(image.naturalWidth - 1, Math.round((event.clientX - rect.left) * image.naturalWidth / rect.width)));
-              const y = Math.max(0, Math.min(image.naturalHeight - 1, Math.round((event.clientY - rect.top) * image.naturalHeight / rect.height)));
+              const scale = Math.min(rect.width / image.naturalWidth, rect.height / image.naturalHeight);
+              const renderedWidth = image.naturalWidth * scale;
+              const renderedHeight = image.naturalHeight * scale;
+              const offsetX = (rect.width - renderedWidth) / 2;
+              const offsetY = (rect.height - renderedHeight) / 2;
+              const localX = event.clientX - rect.left - offsetX;
+              const localY = event.clientY - rect.top - offsetY;
+              if (localX < 0 || localY < 0 || localX >= renderedWidth || localY >= renderedHeight) return;
+              const x = Math.round(localX / scale);
+              const y = Math.round(localY / scale);
               void clickViewport(x, y);
             }} onError={() => setScreenshotError(true)} onLoad={() => setScreenshotError(false)} />{screenshotError && <div className="screenshot-warning"><CircleHelp size={22}/><b>暂时无法获取页面画面</b><span>正在自动重试；请检查 Worker 会话和网关连接。</span></div>}</> : <div className="empty-state"><div className="screen-icon"><Monitor size={30}/></div><h2>{sessionId ? "会话已就绪" : "准备启动云端浏览器"}</h2><p>{sessionId ? "打开网页后，云端画面会每 1.5 秒刷新一次。" : "选择桌面、平板或手机视口，然后创建隔离会话。"}</p>{currentUrl && <span className="current-url">{currentUrl}</span>}<span className="sim-label">{profileLabel(profile).toUpperCase()}</span></div>}</div>
           <div className="browser-footer"><span><span className="status-dot"/> {sessionId ? "Worker session active" : "No active session"}</span><span>截图轮询 · 1.5 秒</span></div>
