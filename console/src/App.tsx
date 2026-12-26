@@ -237,6 +237,23 @@ export default function App() {
   async function activateTab(tabId: string) { if (!sessionId) return; await run(async () => { const r = await request(`/sessions/${sessionId}/tabs/${tabId}/activate`, { method: "POST" }); setTabs(r.tabs || []); const active = (r.tabs || []).find((tab: TabItem) => tab.active); if (active?.url && active.url !== "about:blank") { setAddress(active.url); setCurrentUrl(active.url); } setScreenshotTick(Date.now()); }); }
   async function closeTab(tabId: string) { if (!sessionId) return; await run(async () => { const r = await request(`/sessions/${sessionId}/tabs/${tabId}/close`, { method: "POST" }); setTabs(r.tabs || []); setScreenshotTick(Date.now()); }); }
   async function executeAction(e: FormEvent) { e.preventDefault(); if (!sessionId) return; await run(async () => { const needsValue = ["fill", "type", "select", "press"].includes(actionType); const coordinate = actionType === "click_at" || actionType === "drag"; const wheel = actionType === "wheel"; await request(`/sessions/${sessionId}/actions`, { method: "POST", body: JSON.stringify({ type: actionType, ...(wheel ? { deltaX: Number(wheelDeltaX), deltaY: Number(wheelDeltaY) } : coordinate ? { x: Number(coordX), y: Number(coordY), ...(actionType === "drag" ? { toX: Number(coordEndX), toY: Number(coordEndY) } : {}) } : { selector }), ...(needsValue ? { value: actionValue } : {}) }) }); await refreshEvents(); await refreshDiagnostics(); setNotice("操作已提交"); }); }
+  async function clickViewport(x: number, y: number) {
+    if (!sessionId || busy) return;
+    await run(async () => {
+      await request(`/sessions/${sessionId}/actions`, { method: "POST", body: JSON.stringify({ type: "click_at", x, y }) });
+      await refreshEvents();
+      await refreshDiagnostics();
+      setNotice(`已点击页面坐标 ${x}, ${y}`);
+    });
+  }
+  async function wheelViewport(deltaX: number, deltaY: number) {
+    if (!sessionId || busy) return;
+    await run(async () => {
+      await request(`/sessions/${sessionId}/actions`, { method: "POST", body: JSON.stringify({ type: "wheel", deltaX, deltaY }) });
+      await refreshEvents();
+      await refreshDiagnostics();
+    });
+  }
   async function closeSession() {
     if (!sessionId) return;
     await run(async () => {
@@ -283,7 +300,20 @@ export default function App() {
             </div>)}</div>
             <button className="new-tab" onClick={createTab} disabled={!sessionId || busy || tabs.length >= 5} title="新建标签页">＋</button>
           </div>
-          <div className="viewport">{sessionId && screenshotTick ? <><img className="live-screenshot" src={`/api/lixh-browser/sessions/${sessionId}/screenshot?t=${screenshotTick}`} alt="云端浏览器当前页面截图" onError={() => setScreenshotError(true)} onLoad={() => setScreenshotError(false)} />{screenshotError && <div className="screenshot-warning"><CircleHelp size={22}/><b>暂时无法获取页面画面</b><span>正在自动重试；请检查 Worker 会话和网关连接。</span></div>}</> : <div className="empty-state"><div className="screen-icon"><Monitor size={30}/></div><h2>{sessionId ? "会话已就绪" : "准备启动云端浏览器"}</h2><p>{sessionId ? "打开网页后，云端画面会每 1.5 秒刷新一次。" : "选择桌面、平板或手机视口，然后创建隔离会话。"}</p>{currentUrl && <span className="current-url">{currentUrl}</span>}<span className="sim-label">{profileLabel(profile).toUpperCase()}</span></div>}</div>
+          <div className="viewport" onWheel={event => {
+            if (!sessionId || busy) return;
+            event.preventDefault();
+            const deltaX = Math.max(-2000, Math.min(2000, Math.round(event.deltaX)));
+            const deltaY = Math.max(-2000, Math.min(2000, Math.round(event.deltaY)));
+            if (deltaX || deltaY) void wheelViewport(deltaX, deltaY);
+          }}>{sessionId && screenshotTick ? <><img className="live-screenshot" src={`/api/lixh-browser/sessions/${sessionId}/screenshot?t=${screenshotTick}`} alt="云端浏览器当前页面截图" title="点击页面可操作；滚动鼠标滚轮可滚动网页" onClick={event => {
+              const image = event.currentTarget;
+              const rect = image.getBoundingClientRect();
+              if (!rect.width || !rect.height || !image.naturalWidth || !image.naturalHeight) return;
+              const x = Math.max(0, Math.min(image.naturalWidth - 1, Math.round((event.clientX - rect.left) * image.naturalWidth / rect.width)));
+              const y = Math.max(0, Math.min(image.naturalHeight - 1, Math.round((event.clientY - rect.top) * image.naturalHeight / rect.height)));
+              void clickViewport(x, y);
+            }} onError={() => setScreenshotError(true)} onLoad={() => setScreenshotError(false)} />{screenshotError && <div className="screenshot-warning"><CircleHelp size={22}/><b>暂时无法获取页面画面</b><span>正在自动重试；请检查 Worker 会话和网关连接。</span></div>}</> : <div className="empty-state"><div className="screen-icon"><Monitor size={30}/></div><h2>{sessionId ? "会话已就绪" : "准备启动云端浏览器"}</h2><p>{sessionId ? "打开网页后，云端画面会每 1.5 秒刷新一次。" : "选择桌面、平板或手机视口，然后创建隔离会话。"}</p>{currentUrl && <span className="current-url">{currentUrl}</span>}<span className="sim-label">{profileLabel(profile).toUpperCase()}</span></div>}</div>
           <div className="browser-footer"><span><span className="status-dot"/> {sessionId ? "Worker session active" : "No active session"}</span><span>截图轮询 · 1.5 秒</span></div>
         </div>
         <form className="action-bar" onSubmit={executeAction}>
