@@ -30,7 +30,7 @@ Vite listens on `127.0.0.1:4173` and proxies `/api` to Gateway at `127.0.0.1:431
 - Desktop Chromium at 1440 × 1000, iPad/WebKit, Android/Chromium (Pixel 7) and iPhone/WebKit (iPhone 13) profiles.
 - Create and close isolated browser sessions.
 - Navigate, use back/forward history, and manage tabs.
-- View the active page through authenticated JPEG screenshot polling every 1.5 seconds. This is periodic image refresh, not a video stream or WebRTC.
+- View the active page through authenticated JPEG screenshot polling every 1.5 seconds. Click directly on the preview and use the mouse wheel to interact with the remote page. This is periodic image refresh, not a video stream or WebRTC.
 - Execute validated browser actions: selector click/fill/type/scroll/wait/select, allowlisted keyboard presses, viewport-coordinate clicks, drags, and wheel scrolling.
 - Review navigation and action events for the current session.
 
