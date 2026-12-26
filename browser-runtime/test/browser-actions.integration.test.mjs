@@ -777,3 +777,32 @@ test("trace recording stops at its operation budget while the browser session re
     await manager.shutdown();
   }
 });
+
+
+test("desktop and tablet profiles use their intended engines and viewports", { timeout: 120_000 }, async () => {
+  const validator = async input => ({ ok: true, url: new URL(input) });
+  const manager = new SessionManager(validator);
+  let desktop;
+  let tablet;
+  try {
+    desktop = await manager.create("desktop");
+    assert.equal(desktop.profile, "desktop");
+    assert.equal(desktop.engine, "chromium");
+    const desktopPage = manager.sessions.get(desktop.sessionId).pages.values().next().value;
+    assert.deepEqual(desktopPage.viewportSize(), { width: 1440, height: 1000 });
+    assert.equal(await desktopPage.evaluate(() => matchMedia("(pointer: coarse)").matches), false);
+
+    tablet = await manager.create("ipad");
+    assert.equal(tablet.profile, "ipad");
+    assert.equal(tablet.engine, "webkit");
+    const tabletPage = manager.sessions.get(tablet.sessionId).pages.values().next().value;
+    const tabletViewport = tabletPage.viewportSize();
+    assert.ok(tabletViewport.width >= 768, "iPad profile must use a tablet-width viewport");
+    assert.ok(tabletViewport.height > tabletViewport.width, "iPad profile must use a portrait tablet viewport");
+    assert.equal(await tabletPage.evaluate(() => matchMedia("(pointer: coarse)").matches), true);
+  } finally {
+    if (desktop) await manager.close(desktop.sessionId).catch(() => undefined);
+    if (tablet) await manager.close(tablet.sessionId).catch(() => undefined);
+    await manager.shutdown();
+  }
+});
