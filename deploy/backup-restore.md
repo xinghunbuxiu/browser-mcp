@@ -1,0 +1,123 @@
+# Single-host backup and restore runbook
+
+This runbook covers the persistent state in the current Docker Compose deployment. It is an operator procedure, not an automated backup service. Perform a restore drill on a separate test host before relying on these backups.
+
+## What must be backed up
+
+| Data | Location | Required |
+| --- | --- | --- |
+| Gateway identity, OAuth grants/tokens, session ownership, configuration and audit records | PostgreSQL volume `gateway-database` | Yes |
+| Closed-session screenshots, trace ZIPs, timelines and manifests | Runtime volume `worker-artifacts` | Yes |
+| Deployment secrets and public-origin configuration | The operator's secret manager / protected offline copy of `.env` | Yes, separately |
+
+The database and artifact volume are a pair. Restoring only one can leave database archive records pointing to missing files, or files without matching ownership records. Never put the production `.env` file in the same unencrypted backup directory as the database dump.
+
+Browser contexts are in-memory and cannot be restored. Close active browser sessions before taking a backup. A Runtime restart invalidates any remaining active contexts; it does not restore tabs, cookies or local storage.
+
+## Create a backup
+
+Run from the `deploy/` directory on the Compose host. Schedule a maintenance window and stop ingress first so no new Console or MCP operations arrive. Then close active sessions from Console and stop the application services. Keep PostgreSQL running for the dump.
+
+```sh
+set -euo pipefail
+cd /path/to/browser-mcp/deploy
+
+backup_root="${LIXH_BACKUP_ROOT:-$HOME/lixh-browser-backups}"
+timestamp="$(date -u +%Y%m%dT%H%M%SZ)"
+backup_dir="$backup_root/$timestamp"
+mkdir -p "$backup_dir"
+chmod 700 "$backup_root" "$backup_dir"
+
+docker compose -f compose.yaml stop console mcp gateway browser-runtime
+
+docker compose -f compose.yaml exec -T database \
+  pg_dump -U lixh_browser -d lixh_browser -Fc > "$backup_dir/database.dump"
+
+artifact_volume="$(docker volume ls -q --filter label=com.docker.compose.volume=worker-artifacts)"
+if [ -z "$artifact_volume" ] || [ "$(printf '%s\n' "$artifact_volume" | wc -l | tr -d ' ')" != "1" ]; then
+  echo "Expected exactly one Compose worker-artifacts volume; found: $artifact_volume" >&2
+  exit 1
+fi
+
+backup_dir="$(cd "$backup_dir" && pwd -P)"
+docker run --rm \
+  -v "$artifact_volume:/data:ro" \
+  -v "$backup_dir:/backup" \
+  alpine:3.21 \
+  tar -czf /backup/artifacts.tar.gz -C /data .
+
+(
+  cd "$backup_dir"
+  sha256sum database.dump artifacts.tar.gz > SHA256SUMS
+)
+chmod 600 "$backup_dir"/*
+echo "Backup created at $backup_dir"
+```
+
+Keep the services stopped until both backup files and the checksum file exist. If any command fails, do not label the backup complete. Restart the stack with `docker compose -f compose.yaml up -d` after resolving the failure.
+
+Copy the backup directory to encrypted off-host storage. Preserve the matching `.env` secrets separately in a secret manager. The bootstrap password is not a substitute for the current administrator password hash stored in PostgreSQL.
+
+## Verify a backup
+
+```sh
+cd /path/to/backup-directory
+sha256sum -c SHA256SUMS
+```
+
+A successful checksum proves file integrity only. It does not prove that PostgreSQL can restore the dump or that the artifact archive is complete. A restore drill is required.
+
+## Restore on the same Compose project
+
+**Destructive operation:** this replaces the current database contents and artifact volume contents. Confirm the target Compose project and backup directory before proceeding. Stop ingress and all application services first.
+
+```sh
+set -euo pipefail
+cd /path/to/browser-mcp/deploy
+backup_dir="/absolute/path/to/backup-directory"
+
+(cd "$backup_dir" && sha256sum -c SHA256SUMS)
+
+docker compose -f compose.yaml stop console mcp gateway browser-runtime
+docker compose -f compose.yaml up -d database
+
+docker compose -f compose.yaml exec -T database \
+  pg_restore -U lixh_browser -d lixh_browser --clean --if-exists --no-owner \
+  < "$backup_dir/database.dump"
+
+artifact_volume="$(docker volume ls -q --filter label=com.docker.compose.volume=worker-artifacts)"
+if [ -z "$artifact_volume" ] || [ "$(printf '%s\n' "$artifact_volume" | wc -l | tr -d ' ')" != "1" ]; then
+  echo "Expected exactly one Compose worker-artifacts volume; found: $artifact_volume" >&2
+  exit 1
+fi
+
+docker run --rm \
+  -v "$artifact_volume:/data" \
+  -v "$backup_dir:/backup:ro" \
+  alpine:3.21 \
+  sh -ec 'find /data -mindepth 1 -maxdepth 1 -exec rm -rf {} +; tar -xzf /backup/artifacts.tar.gz -C /data'
+
+docker compose -f compose.yaml up -d
+```
+
+If `pg_restore` reports errors, stop and investigate rather than starting the application against a partially restored database. Do not use `docker compose down -v`; it deletes the named volumes.
+
+## Post-restore validation
+
+1. Confirm all Compose services become healthy: `docker compose -f compose.yaml ps`.
+2. Sign in to Console with an existing administrator account from the restored database.
+3. Confirm OAuth client registrations and consent records are present; verify an existing token is still accepted only if it was not revoked or expired at backup time.
+4. Open the archive list and inspect several restored manifests, screenshots and trace ZIPs.
+5. Confirm archive ownership remains correct using a non-admin user account.
+6. Create a new browser session, navigate to a public HTTPS test page, take a screenshot, close it and verify its archive.
+7. Confirm the Runtime is reachable only through Gateway and browser HTTPS egress still uses the proxy.
+
+A restored database may contain records for sessions that were active at backup time. Those browser contexts cannot be resumed. Reconcile them as lost/closed according to the normal lifecycle behavior; do not treat a database row as proof that a browser process survived.
+
+## Retention and recovery objectives
+
+- Store at least one recent encrypted backup off-host and keep a second copy in a separate failure domain.
+- Define an explicit retention policy and test that old backups can be removed without deleting the newest known-good backup.
+- Record backup timestamp, repository commit, Compose project name and checksum with each backup.
+- Establish RPO/RTO from actual scheduled backup frequency and measured restore drills; this repository does not currently provide continuous replication or point-in-time recovery.
+- Rotate deployment secrets through a controlled maintenance procedure. Do not rotate database credentials, Worker shared tokens or OAuth issuer/resource identifiers as an ad-hoc response to a failed restore.
