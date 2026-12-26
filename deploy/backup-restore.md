@@ -67,6 +67,18 @@ sha256sum -c SHA256SUMS
 
 A successful checksum proves file integrity only. It does not prove that PostgreSQL can restore the dump or that the artifact archive is complete. A restore drill is required.
 
+## Run an isolated restore drill
+
+The repository includes `backup-restore-smoke.sh` for a non-destructive validation on an isolated test Compose deployment. Run it from the repository root after the test stack has been started and has generated at least one closed-session archive:
+
+```sh
+bash deploy/backup-restore-smoke.sh
+```
+
+The script stops the application services while leaving the source PostgreSQL and artifact volumes intact. It creates a database dump and artifact archive, restores PostgreSQL into a separate temporary PostgreSQL container, extracts artifacts into a separate temporary Docker volume, verifies an active administrator exists, compares every restored artifact file checksum, then restarts the original Compose services. Temporary restore resources are removed on exit.
+
+This drill validates the backup format and restore mechanics for the current schema and artifact layout. It is not a scheduled backup, does not validate off-host storage or encryption-key recovery, and is not a substitute for a production recovery exercise. Run it only on a test deployment or during an explicitly approved maintenance window; it causes application downtime while the source volumes are backed up.
+
 ## Restore on the same Compose project
 
 **Destructive operation:** this replaces the current database contents and artifact volume contents. Confirm the target Compose project and backup directory before proceeding. Stop ingress and all application services first.
