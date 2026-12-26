@@ -483,6 +483,29 @@ const server = createServer(async (req, res) => {
     return res.end();
   }
   if (!user) return json(res, 401, { error: "authentication required" });
+  if (req.method === "POST" && url.pathname === "/api/auth/password") {
+    if (!sameOrigin(req)) return json(res, 403, { error: "origin check failed" });
+    if (!cookieToken(req) || user.authType === "oauth") return json(res, 401, { error: "console session required" });
+    try {
+      const body = await bodyJson(req);
+      const changed = await authStore.changePassword(user.id, body.currentPassword, body.newPassword, user.id);
+      for (const workerSessionId of changed.closedBrowserSessionIds) {
+        screenshotLastCapture.delete(workerSessionId);
+        try { await callWorker(`/v1/sessions/${workerSessionId}/close`, "POST"); } catch {}
+      }
+      return json(res, 200, { passwordChanged: true, reauthenticationRequired: true }, {
+        "set-cookie": cookieHeader("", 0)
+      });
+    } catch (error) {
+      const validation = error.message === "Current password is required"
+        || error.message === "Current password is incorrect"
+        || error.message === "New password must differ from the current password"
+        || error.message.startsWith("New password must be");
+      return json(res, validation ? 400 : 503, {
+        error: validation ? error.message : "password change unavailable"
+      });
+    }
+  }
   if (req.method === "GET" && url.pathname === "/api/lixh-browser/runtime") {
     if (user.role !== "admin" || user.authType === "oauth") return json(res, 403, { error: "administrator access required" });
     try { const result = await callWorker("/v1/diagnostics/runtime", "GET"); return json(res, result.status, result.data); }
