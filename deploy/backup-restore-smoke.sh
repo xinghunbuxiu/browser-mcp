@@ -22,7 +22,7 @@ services_stopped=1
 "${compose[@]}" exec -T database \
   pg_dump -U lixh_browser -d lixh_browser -Fc > "$backup_dir/database.dump"
 
-runtime_container="$("${compose[@]}" ps -q browser-runtime)"
+runtime_container="$("${compose[@]}" ps -a -q browser-runtime)"
 if [ -z "$runtime_container" ]; then
   echo "Could not identify the Compose Browser Runtime container" >&2
   exit 1
