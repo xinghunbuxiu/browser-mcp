@@ -59,8 +59,8 @@ export function registerBrowserTools(server, gateway, token, authChallenge) {
     {}, "browser.sessions.read", () => call("/api/lixh-browser/sessions"));
 
   registerTool("lixh_browser_create_session",
-    "Create an isolated Android (Chromium) or iPhone (WebKit) browser session for the authenticated user.",
-    { profile: z.enum(["android", "iphone"]) }, "browser.sessions.create",
+    "Create an isolated desktop (Chromium), iPad (WebKit), Android (Chromium) or iPhone (WebKit) browser session for the authenticated user.",
+    { profile: z.enum(["desktop", "ipad", "android", "iphone"]) }, "browser.sessions.create",
     ({ profile }) => call("/api/lixh-browser/sessions", "POST", { profile }));
 
   registerTool("lixh_browser_navigate",

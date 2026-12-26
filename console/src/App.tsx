@@ -1,8 +1,17 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { ArrowLeft, ArrowRight, CircleHelp, Clock3, Globe2, Monitor, Smartphone, TabletSmartphone, ShieldCheck, Play, RotateCw, X } from "lucide-react";
 
-type Profile = "android" | "iphone";
+type Profile = "desktop" | "ipad" | "android" | "iphone";
 type ActionType = "click" | "fill" | "type" | "scroll" | "wait" | "select" | "press" | "click_at" | "drag" | "wheel";
+function profileLabel(profile: Profile): string {
+  switch (profile) {
+    case "desktop": return "桌面 / Chromium · 1440 × 1000";
+    case "ipad": return "iPad / WebKit · 平板视口";
+    case "android": return "Android / Chromium · Pixel 7";
+    case "iphone": return "iPhone / WebKit · iPhone 13";
+    default: return "未知浏览配置";
+  }
+}
 type TabItem = { tabId: string; url: string; title: string; active: boolean };
 type EventItem = { sequence?: number; occurredAt?: string; startedAt?: string; completedAt?: string; tabId?: string; diagnosticEventIds?: string[]; type?: string; action?: string; outcome?: string; url?: string; durationMs?: number; screenshotAvailable?: boolean; error?: string; diagnosis?: { category: string; confidence: "high" | "medium" | "low"; heuristic: true; evidence: { source: string; id: string; detail: string }[] } };
 type DiagnosticItem = { eventId: string; requestId?: string; occurredAt: string; tabId: string; type: "console" | "pageerror" | "request" | "response" | "requestfailed"; level?: string; message?: string; method?: string; url?: string; status?: number; durationMs?: number; failure?: string };
@@ -228,6 +237,23 @@ export default function App() {
   async function activateTab(tabId: string) { if (!sessionId) return; await run(async () => { const r = await request(`/sessions/${sessionId}/tabs/${tabId}/activate`, { method: "POST" }); setTabs(r.tabs || []); const active = (r.tabs || []).find((tab: TabItem) => tab.active); if (active?.url && active.url !== "about:blank") { setAddress(active.url); setCurrentUrl(active.url); } setScreenshotTick(Date.now()); }); }
   async function closeTab(tabId: string) { if (!sessionId) return; await run(async () => { const r = await request(`/sessions/${sessionId}/tabs/${tabId}/close`, { method: "POST" }); setTabs(r.tabs || []); setScreenshotTick(Date.now()); }); }
   async function executeAction(e: FormEvent) { e.preventDefault(); if (!sessionId) return; await run(async () => { const needsValue = ["fill", "type", "select", "press"].includes(actionType); const coordinate = actionType === "click_at" || actionType === "drag"; const wheel = actionType === "wheel"; await request(`/sessions/${sessionId}/actions`, { method: "POST", body: JSON.stringify({ type: actionType, ...(wheel ? { deltaX: Number(wheelDeltaX), deltaY: Number(wheelDeltaY) } : coordinate ? { x: Number(coordX), y: Number(coordY), ...(actionType === "drag" ? { toX: Number(coordEndX), toY: Number(coordEndY) } : {}) } : { selector }), ...(needsValue ? { value: actionValue } : {}) }) }); await refreshEvents(); await refreshDiagnostics(); setNotice("操作已提交"); }); }
+  async function clickViewport(x: number, y: number) {
+    if (!sessionId || busy) return;
+    await run(async () => {
+      await request(`/sessions/${sessionId}/actions`, { method: "POST", body: JSON.stringify({ type: "click_at", x, y }) });
+      await refreshEvents();
+      await refreshDiagnostics();
+      setNotice(`已点击页面坐标 ${x}, ${y}`);
+    });
+  }
+  async function wheelViewport(deltaX: number, deltaY: number) {
+    if (!sessionId || busy) return;
+    await run(async () => {
+      await request(`/sessions/${sessionId}/actions`, { method: "POST", body: JSON.stringify({ type: "wheel", deltaX, deltaY }) });
+      await refreshEvents();
+      await refreshDiagnostics();
+    });
+  }
   async function closeSession() {
     if (!sessionId) return;
     await run(async () => {
@@ -259,8 +285,12 @@ export default function App() {
   return <main className="shell">
     <header className="topbar"><a className="brand"><span className="brand-mark">L</span><span>Lixh Browser <small>CLOUD BROWSER</small></span></a><div className="top-status"><span className="status-dot"/>{sessionId ? "会话已建立" : "等待连接"}<span className="divider"/> <ShieldCheck size={15}/> 安全网关 <button className="logout-button" onClick={logout} disabled={busy}>退出</button></div></header>
     <section className="workspace">
-      <aside className="sidebar"><div className="side-heading">运行环境</div><button className={profile === "android" ? "device active" : "device"} onClick={() => setProfile("android")}><Smartphone/><span><b>Android 模拟</b><small>Chromium · Pixel 7</small></span></button><button className={profile === "iphone" ? "device active" : "device"} onClick={() => setProfile("iphone")}><TabletSmartphone/><span><b>iPhone 模拟</b><small>WebKit · iPhone 13</small></span></button><div className="side-note"><ShieldCheck size={16}/><span>独立浏览上下文<br/>Cookie / Storage 隔离</span></div><div className="session-card"><div className="side-heading">当前会话</div><div className="session-id">{sessionId || "尚未创建"}</div><button className="outline full" disabled={busy || !sessionId} onClick={closeSession}><X size={14}/> 关闭会话</button></div></aside>
-      <section className="main-panel"><div className="page-title"><div><div className="eyebrow">REMOTE BROWSER SESSION</div><h1>云端浏览器</h1><p>在 PC 浏览器中创建并管理隔离的移动浏览会话。</p></div><button className="primary" disabled={busy || !!sessionId} onClick={createSession}><Play size={15}/> 创建会话</button></div>
+      <aside className="sidebar"><div className="side-heading">运行环境</div>
+          <button className={profile === "desktop" ? "device active" : "device"} onClick={() => setProfile("desktop")} disabled={busy || !!sessionId}><Monitor/><span><b>桌面浏览器</b><small>Chromium · 1440 × 1000</small></span></button>
+          <button className={profile === "ipad" ? "device active" : "device"} onClick={() => setProfile("ipad")} disabled={busy || !!sessionId}><TabletSmartphone/><span><b>iPad 平板</b><small>WebKit · iPad 视口</small></span></button>
+          <button className={profile === "android" ? "device active" : "device"} onClick={() => setProfile("android")} disabled={busy || !!sessionId}><Smartphone/><span><b>Android 手机</b><small>Chromium · Pixel 7</small></span></button>
+          <button className={profile === "iphone" ? "device active" : "device"} onClick={() => setProfile("iphone")} disabled={busy || !!sessionId}><Smartphone/><span><b>iPhone 手机</b><small>WebKit · iPhone 13</small></span></button><div className="side-note"><ShieldCheck size={16}/><span>独立浏览上下文<br/>Cookie / Storage 隔离</span></div><div className="session-card"><div className="side-heading">当前会话</div><div className="session-id">{sessionId || "尚未创建"}</div><button className="outline full" disabled={busy || !sessionId} onClick={closeSession}><X size={14}/> 关闭会话</button></div></aside>
+      <section className="main-panel"><div className="page-title"><div><div className="eyebrow">REMOTE BROWSER SESSION</div><h1>云端浏览器</h1><p>在桌面、平板与手机视口中打开网页，检查页面渲染、交互和网络诊断。</p></div><button className="primary" disabled={busy || !!sessionId} onClick={createSession}><Play size={15}/> 创建会话</button></div>
         {(runtimeHealth || runtimeHealthError) && <section className="runtime-health panel-card"><div className="runtime-health-head"><div><div className="eyebrow">RUNTIME OPERATIONS</div><h3>运行状态</h3><p>{runtimeHealth ? `采样于 ${new Date(runtimeHealth.sampledAt).toLocaleTimeString()}` : "无法读取 Runtime 运行指标"}</p></div><span className={`health-pill ${runtimeHealthError || healthCritical ? "critical" : healthAlerts.length ? "degraded" : ""}`}>{healthStatus}</span></div>{healthAlerts.length > 0 && <div className="runtime-alerts">{healthAlerts.map((alert, index) => <div className={`runtime-alert ${alert.severity}`} key={`${alert.title}-${index}`}><b>{alert.title}</b><span>{alert.detail}</span></div>)}</div>}{runtimeHealth && <><div className="runtime-metrics"><div><small>活动会话 / 上限</small><b>{runtimeHealth.capacity.activeSessions} / {runtimeHealth.capacity.maximumSessions}</b></div><div><small>浏览器标签页</small><b>{runtimeHealth.tabs.active}</b></div><div><small>活动操作</small><b>{runtimeHealth.operations.active}</b></div><div><small>Node RSS</small><b>{(runtimeHealth.process.memoryBytes.rss / 1024 / 1024).toFixed(0)} MB</b></div><div><small>容器内存（含浏览器）</small><b>{runtimeHealth.containerMemory ? `${(runtimeHealth.containerMemory.currentBytes / 1024 / 1024).toFixed(0)} / ${runtimeHealth.containerMemory.limitBytes === null ? "∞" : (runtimeHealth.containerMemory.limitBytes / 1024 / 1024).toFixed(0)} MB` : "不可用"}</b></div><div><small>Heap Used</small><b>{(runtimeHealth.process.memoryBytes.heapUsed / 1024 / 1024).toFixed(0)} MB</b></div><div><small>可用会话槽位</small><b>{runtimeHealth.capacity.availableSessionSlots}</b></div></div><div className="runtime-health-details"><span>Chromium <b className={runtimeHealth.browsers.chromium.state === "connected" ? "good" : ""}>{runtimeHealth.browsers.chromium.state}</b></span><span>WebKit <b className={runtimeHealth.browsers.webkit.state === "connected" ? "good" : ""}>{runtimeHealth.browsers.webkit.state}</b></span><span>Context <b>{runtimeHealth.contexts}</b></span><span>待创建标签 <b>{runtimeHealth.tabs.pendingCreations}</b></span><span>Trace 录制中 <b>{runtimeHealth.tracing.recordingSessions}</b></span><span>Trace 已截断 <b>{runtimeHealth.tracing.truncatedSessions}</b></span>{runtimeHealth.artifactFilesystem && <span>归档卷可用空间 <b>{(runtimeHealth.artifactFilesystem.availableBytes / 1024 / 1024 / 1024).toFixed(1)} GB</b></span>}</div></>}</section>}
         <div className="browser"><div className="browser-toolbar"><div className="nav-icons"><button disabled={!sessionId || busy} onClick={() => historyNavigate("back")} title="后退"><ArrowLeft/></button><button disabled={!sessionId || busy} onClick={() => historyNavigate("forward")} title="前进"><ArrowRight/></button><button disabled={!sessionId || busy} onClick={navigate}><RotateCw/></button></div><form className="address" onSubmit={e => { e.preventDefault(); navigate(); }}><Globe2 size={15}/><input value={address} onChange={e => setAddress(e.target.value)} placeholder="输入 https:// 网站地址" /><button disabled={!sessionId || busy} aria-label="打开网址"><ArrowRight size={16}/></button></form><button className="icon-button" title="刷新事件" disabled={!sessionId || busy} onClick={() => run(refreshEvents)}><Clock3/></button></div>
           <div className="tab-strip">
@@ -270,7 +300,28 @@ export default function App() {
             </div>)}</div>
             <button className="new-tab" onClick={createTab} disabled={!sessionId || busy || tabs.length >= 5} title="新建标签页">＋</button>
           </div>
-          <div className="viewport">{sessionId && screenshotTick ? <><img className="live-screenshot" src={`/api/lixh-browser/sessions/${sessionId}/screenshot?t=${screenshotTick}`} alt="云端浏览器当前页面截图" onError={() => setScreenshotError(true)} onLoad={() => setScreenshotError(false)} />{screenshotError && <div className="screenshot-warning"><CircleHelp size={22}/><b>暂时无法获取页面画面</b><span>正在自动重试；请检查 Worker 会话和网关连接。</span></div>}</> : <div className="empty-state"><div className="screen-icon"><Monitor size={30}/></div><h2>{sessionId ? "会话已就绪" : "准备启动云端浏览器"}</h2><p>{sessionId ? "打开网页后，云端画面会每 1.5 秒刷新一次。" : "选择左侧设备配置，然后创建一个隔离会话。"}</p>{currentUrl && <span className="current-url">{currentUrl}</span>}<span className="sim-label">{profile === "android" ? "ANDROID · PIXEL 7" : "IOS · IPHONE 13"}</span></div>}</div>
+          <div className="viewport" onWheel={event => {
+            if (!sessionId || busy) return;
+            event.preventDefault();
+            const deltaX = Math.max(-2000, Math.min(2000, Math.round(event.deltaX)));
+            const deltaY = Math.max(-2000, Math.min(2000, Math.round(event.deltaY)));
+            if (deltaX || deltaY) void wheelViewport(deltaX, deltaY);
+          }}>{sessionId && screenshotTick ? <><img className="live-screenshot" src={`/api/lixh-browser/sessions/${sessionId}/screenshot?t=${screenshotTick}`} alt="云端浏览器当前页面截图" title="点击页面可操作；滚动鼠标滚轮可滚动网页" onClick={event => {
+              const image = event.currentTarget;
+              const rect = image.getBoundingClientRect();
+              if (!rect.width || !rect.height || !image.naturalWidth || !image.naturalHeight) return;
+              const scale = Math.min(rect.width / image.naturalWidth, rect.height / image.naturalHeight);
+              const renderedWidth = image.naturalWidth * scale;
+              const renderedHeight = image.naturalHeight * scale;
+              const offsetX = (rect.width - renderedWidth) / 2;
+              const offsetY = (rect.height - renderedHeight) / 2;
+              const localX = event.clientX - rect.left - offsetX;
+              const localY = event.clientY - rect.top - offsetY;
+              if (localX < 0 || localY < 0 || localX >= renderedWidth || localY >= renderedHeight) return;
+              const x = Math.round(localX / scale);
+              const y = Math.round(localY / scale);
+              void clickViewport(x, y);
+            }} onError={() => setScreenshotError(true)} onLoad={() => setScreenshotError(false)} />{screenshotError && <div className="screenshot-warning"><CircleHelp size={22}/><b>暂时无法获取页面画面</b><span>正在自动重试；请检查 Worker 会话和网关连接。</span></div>}</> : <div className="empty-state"><div className="screen-icon"><Monitor size={30}/></div><h2>{sessionId ? "会话已就绪" : "准备启动云端浏览器"}</h2><p>{sessionId ? "打开网页后，云端画面会每 1.5 秒刷新一次。" : "选择桌面、平板或手机视口，然后创建隔离会话。"}</p>{currentUrl && <span className="current-url">{currentUrl}</span>}<span className="sim-label">{profileLabel(profile).toUpperCase()}</span></div>}</div>
           <div className="browser-footer"><span><span className="status-dot"/> {sessionId ? "Worker session active" : "No active session"}</span><span>截图轮询 · 1.5 秒</span></div>
         </div>
         <form className="action-bar" onSubmit={executeAction}>
@@ -301,7 +352,7 @@ export default function App() {
         </section>
         {traceManifest && <section className="panel-card trace-viewer">
           <div className="card-head">
-            <div><h3>操作追踪</h3><p>{traceManifest.profile === "android" ? "Android / Chromium" : "iPhone / WebKit"} · {traceManifest.events.length} 个操作 · {traceManifest.diagnostics.length} 条诊断</p></div>
+            <div><h3>操作追踪</h3><p>{profileLabel(traceManifest.profile)} · {traceManifest.events.length} 个操作 · {traceManifest.diagnostics.length} 条诊断</p></div>
             <div className="trace-header-actions">
               <button className="text-button" onClick={() => setShowScreenshotGallery(value => !value)}>{showScreenshotGallery ? "收起截图库" : `截图库（${traceManifest.screenshots.length}）`}</button>
               {traceManifest.traceAvailable && <a className="text-button" href={API + "/sessions/" + traceManifest.sessionId + "/artifacts/trace.zip"} download="lixh-trace.zip">下载 Playwright Trace</a>}
@@ -477,7 +528,7 @@ export default function App() {
           {!!archives.length && <div className="archive-list">
             {archives.map(archive => <article className="archive-row" key={archive.sessionId}>
               <div className="archive-main">
-                <b>{archive.profile === "android" ? "Android / Chromium" : "iPhone / WebKit"}</b>
+                <b>{profileLabel(archive.profile)}</b>
                 <small>关闭于 {new Date(archive.closedAt).toLocaleString()}</small>
                 <small>{archive.eventCount} 个操作 · {archive.diagnosticCount} 条诊断 · {archive.screenshotCount} 张截图</small>
                 <small>保留至 {new Date(archive.expiresAt).toLocaleString()}</small>
@@ -495,9 +546,9 @@ export default function App() {
             <button className="outline" disabled={archivesLoading || !archivesHasMore} onClick={() => refreshArchives(archivePage + 1)}>下一页</button>
           </div>
         </section>
-        <div className="bottom-grid"><section className="panel-card"><div className="card-head"><div><h3>操作记录</h3><p>当前会话的导航与动作事件</p></div><button className="text-button" disabled={!sessionId || busy} onClick={() => run(refreshEvents)}>刷新记录</button></div>{events.length ? <div className="event-list">{events.map((ev,i)=><div className="event" key={ev.sequence ?? i}><span className={ev.outcome === "success" ? "event-mark ok" : "event-mark"}>{ev.outcome === "success" ? "✓" : "!"}</span><div><b>{ev.action || ev.type || "event"}</b><small>{ev.url || "—"}</small></div><time>{ev.durationMs ?? 0} ms</time></div>)}</div> : <div className="quiet-empty">暂无事件记录</div>}</section><section className="panel-card"><div className="card-head"><div><h3>会话信息</h3><p>隔离环境与安全状态</p></div></div><div className="info-row"><span>运行配置</span><b>{profile === "android" ? "Android / Chromium" : "iPhone / WebKit"}</b></div><div className="info-row"><span>网络策略</span><b className="muted">HTTPS 限制 · SSRF 检查</b></div><div className="info-row"><span>会话存储</span><b>独立 BrowserContext</b></div><div className="info-row"><span>实时画面</span><b className="muted">截图轮询（非视频流）</b></div></section></div>
+        <div className="bottom-grid"><section className="panel-card"><div className="card-head"><div><h3>操作记录</h3><p>当前会话的导航与动作事件</p></div><button className="text-button" disabled={!sessionId || busy} onClick={() => run(refreshEvents)}>刷新记录</button></div>{events.length ? <div className="event-list">{events.map((ev,i)=><div className="event" key={ev.sequence ?? i}><span className={ev.outcome === "success" ? "event-mark ok" : "event-mark"}>{ev.outcome === "success" ? "✓" : "!"}</span><div><b>{ev.action || ev.type || "event"}</b><small>{ev.url || "—"}</small></div><time>{ev.durationMs ?? 0} ms</time></div>)}</div> : <div className="quiet-empty">暂无事件记录</div>}</section><section className="panel-card"><div className="card-head"><div><h3>会话信息</h3><p>隔离环境与安全状态</p></div></div><div className="info-row"><span>运行配置</span><b>{profileLabel(profile)}</b></div><div className="info-row"><span>网络策略</span><b className="muted">HTTPS 限制 · SSRF 检查</b></div><div className="info-row"><span>会话存储</span><b>独立 BrowserContext</b></div><div className="info-row"><span>实时画面</span><b className="muted">截图轮询（非视频流）</b></div></section></div>
       </section>
     </section>
-    <footer>Lixh Browser Cloud · 移动浏览器模拟不等同于真实 Android / iOS 或微信客户端。</footer>
+    <footer>Lixh Browser · 桌面视口为固定 1440 × 1000；移动和平板配置为浏览器设备模拟，不等同于真实终端或微信客户端。</footer>
   </main>;
 }
