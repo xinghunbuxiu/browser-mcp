@@ -87,9 +87,24 @@ There is no in-place client-secret replacement endpoint. Use a replacement-clien
 
 Do not disable the old client before the replacement has been verified unless immediate revocation is the intended incident response.
 
-## Administrator password and backup-key limitations
+## Rotate an administrator or user password
 
-- `LIXH_BROWSER_BOOTSTRAP_PASSWORD` is used only when the database has no users. Editing it is **not** administrator password rotation. The current Gateway does not expose a supported administrator password-change flow. Do not improvise direct SQL updates: password hashes use the Gateway's scrypt encoding and session invalidation must be handled consistently. Add a supported password-change/reset workflow before treating administrator credential rotation as operationally complete.
+For an account whose current password is known, use the Console's **修改密码** action. The Gateway verifies the current password, enforces a 12-1024 character replacement, stores a fresh scrypt hash and writes a security audit event.
+
+A successful change:
+- Revokes every Console login session for that account, including the current session.
+- Revokes the account's OAuth access tokens, refresh tokens and consents.
+- Marks the account's active browser sessions closed and asks Runtime to close those contexts.
+- Clears the current session cookie and requires a fresh login using the new password.
+
+The change is atomic in PostgreSQL. If the Runtime close request fails, the account credentials and authorization revocations remain committed; the browser session is already inaccessible through Gateway and Runtime cleanup can be handled operationally. The bootstrap password environment variable is not involved.
+
+This is a self-service change flow, not an administrator-forced reset for a user who has forgotten their password. For a forgotten password, use the documented recovery/incident process; do not update `password_hash` manually in SQL.
+
+## Backup-key limitations
+
+- Backup encryption keys are not managed by this Compose stack. Follow the external KMS/backup provider's key rotation and re-encryption procedure, retain recovery access to old keys for backups still encrypted with them, and test a restore before retiring an old key.
+- Do not rotate OAuth issuer/resource audience or public Console origin as if they were secrets. Such changes affect client registration, token audience and redirect/Origin validation and require a separate migration plan.
 - Backup encryption keys are not managed by this Compose stack. Follow the external KMS/backup provider's key rotation and re-encryption procedure, retain recovery access to old keys for backups still encrypted with them, and test a restore before retiring an old key.
 - Do not rotate OAuth issuer/resource audience or public Console origin as if they were secrets. Such changes affect client registration, token audience and redirect/Origin validation and require a separate migration plan.
 
