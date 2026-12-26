@@ -20,7 +20,7 @@ LIXH_BROWSER_WORKER_TOKEN='replace-with-a-long-random-secret' npm run dev
 The worker binds to loopback by default (`LIXH_BROWSER_WORKER_HOST=127.0.0.1`). The isolated container deployment overrides this to `0.0.0.0` only inside its private Docker network. The worker exposes:
 
 - `GET /health` — process health and Node version.
-- `POST /v1/sessions` — create a session with `{"profile":"android"}` or `{"profile":"iphone"}`.
+- `POST /v1/sessions` — create a session with `{"profile":"desktop"}`, `{"profile":"ipad"}`, `{"profile":"android"}` or `{"profile":"iphone"}`.
 - `POST /v1/sessions/{uuid}/back` and `/forward` — traverse browser history on the active tab.
 - `GET /v1/sessions/{uuid}/tabs` — list tabs with sanitized URL, title and active state.
 - `POST /v1/sessions/{uuid}/tabs` — create a blank tab; `POST /v1/sessions/{uuid}/tabs/{tabId}/activate` and `/close` switch or close a tab. A session is limited to five tabs; the last tab cannot be closed.
@@ -31,7 +31,7 @@ The worker binds to loopback by default (`LIXH_BROWSER_WORKER_HOST=127.0.0.1`). 
 - `GET /v1/sessions/{uuid}/screenshot` — capture the active page as a JPEG; requires the Worker bearer token and an existing session.
 - `POST /v1/sessions/{uuid}/close` — close the session and finalize its Trace.
 
-Android uses Playwright Chromium with the Pixel 7 descriptor. iPhone uses Playwright WebKit with the iPhone 13 descriptor. These are emulated browser contexts, not real devices or a real WeChat runtime.
+Desktop uses Chromium at a fixed 1440 × 1000 viewport. iPad and iPhone use Playwright WebKit device descriptors; Android uses Playwright Chromium with the Pixel 7 descriptor. Tablet and mobile profiles emulate browser characteristics; they are not physical devices or a real WeChat runtime.
 
 ## Navigation restrictions
 
