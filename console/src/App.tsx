@@ -9,6 +9,7 @@ function profileLabel(profile: Profile): string {
     case "ipad": return "iPad / WebKit · 平板视口";
     case "android": return "Android / Chromium · Pixel 7";
     case "iphone": return "iPhone / WebKit · iPhone 13";
+    default: return "未知浏览配置";
   }
 }
 type TabItem = { tabId: string; url: string; title: string; active: boolean };
