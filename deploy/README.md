@@ -43,7 +43,7 @@ The GitHub Actions `deployment-e2e` job builds and starts this Compose stack wit
 6. Direct Console-to-Gateway browser session operations.
 7. Self-service password change, revocation of the old Console session and OAuth access token, rejection of the old password, and successful reauthentication with the new password.
 
-The test removes all containers, networks and volumes after completion. It does not deploy to a public domain or preserve CI data. The separate [backup-restore-smoke.sh](backup-restore-smoke.sh) drill restores PostgreSQL and Runtime artifacts into isolated temporary resources; it is currently a manually run test procedure, not part of the CI workflow.
+The test removes all containers, networks and volumes after completion. It does not deploy to a public domain or preserve CI data. The [backup-restore-smoke.sh](backup-restore-smoke.sh) drill runs after the Console/MCP E2E flow and restores PostgreSQL and Runtime artifacts into isolated temporary resources. It also remains available for an operator-run drill on an isolated test deployment.
 
 ## Network boundaries
 
