@@ -812,4 +812,51 @@ test("gateway authenticates users, proxies owned sessions and protects Worker to
     closeGate = null;
     await lifecyclePool.end();
   }
+
+  const passwordChangeBrowserSession = await fetch(base + "/api/lixh-browser/sessions", {
+    method: "POST", headers: expiryHeaders, body: JSON.stringify({ profile: "android" })
+  });
+  assert.equal(passwordChangeBrowserSession.status, 201);
+  const passwordChangeSessionId = (await passwordChangeBrowserSession.json()).session.sessionId;
+
+  const wrongCurrentPassword = await fetch(base + "/api/auth/password", {
+    method: "POST", headers: expiryHeaders,
+    body: JSON.stringify({ currentPassword: "incorrect-current-password", newPassword: "admin-password-rotated-strong" })
+  });
+  assert.equal(wrongCurrentPassword.status, 400);
+  assert.equal((await wrongCurrentPassword.json()).error, "Current password is incorrect");
+
+  const weakNewPassword = await fetch(base + "/api/auth/password", {
+    method: "POST", headers: expiryHeaders,
+    body: JSON.stringify({ currentPassword: "admin-password-strong", newPassword: "short" })
+  });
+  assert.equal(weakNewPassword.status, 400);
+
+  const passwordChange = await fetch(base + "/api/auth/password", {
+    method: "POST", headers: expiryHeaders,
+    body: JSON.stringify({ currentPassword: "admin-password-strong", newPassword: "admin-password-rotated-strong" })
+  });
+  assert.equal(passwordChange.status, 200);
+  assert.equal((await passwordChange.json()).reauthenticationRequired, true);
+  assert.match(passwordChange.headers.get("set-cookie"), /Max-Age=0/);
+
+  const oldSessionAfterPasswordChange = await fetch(base + "/api/auth/me", { headers: { cookie: expiryHeaders.cookie } });
+  assert.equal((await oldSessionAfterPasswordChange.json()).authenticated, false,
+    "password change must revoke the current and all other Console login sessions");
+  assert.equal(workerClosedSessions.has(passwordChangeSessionId), true,
+    "password change must close active browser sessions owned by the account");
+
+  const oldPasswordLogin = await fetch(base + "/api/auth/login", {
+    method: "POST", headers: { origin, "content-type": "application/json" },
+    body: JSON.stringify({ password: "admin-password-strong" })
+  });
+  assert.equal(oldPasswordLogin.status, 401);
+  const newPasswordLogin = await fetch(base + "/api/auth/login", {
+    method: "POST", headers: { origin, "content-type": "application/json" },
+    body: JSON.stringify({ password: "admin-password-rotated-strong" })
+  });
+  assert.equal(newPasswordLogin.status, 200);
+  const rotatedCookie = newPasswordLogin.headers.get("set-cookie").split(";")[0];
+  const rotatedIdentity = await fetch(base + "/api/auth/me", { headers: { cookie: rotatedCookie } });
+  assert.equal((await rotatedIdentity.json()).authenticated, true);
 });
