@@ -5,7 +5,7 @@ import { chromium, devices, webkit, type Browser, type BrowserContext, type Page
 import { validateExternalUrl } from "./safe-url.js";
 import { buildStructuredDiagnosisSummaries, diagnoseTimelineFailures } from "./failure-diagnosis.js";
 
-export type DeviceProfile = "android" | "iphone";
+export type DeviceProfile = "desktop" | "ipad" | "android" | "iphone";
 export type SessionSummary = {
   sessionId: string;
   profile: DeviceProfile;
@@ -110,7 +110,22 @@ if (CONTAINER_MEMORY_CRITICAL_PERCENT <= CONTAINER_MEMORY_WARNING_PERCENT) throw
 if (ARTIFACT_FREE_CRITICAL_PERCENT >= ARTIFACT_FREE_WARNING_PERCENT) throw new Error("Artifact free-space critical threshold must be below warning threshold");
 
 export async function createDeviceContext(browser: Browser, profile: DeviceProfile): Promise<BrowserContext> {
-  const descriptor = profile === "android" ? devices["Pixel 7"] : devices["iPhone 13"];
+  if (profile === "desktop") {
+    return browser.newContext({
+      viewport: { width: 1440, height: 1000 },
+      screen: { width: 1440, height: 1000 },
+      deviceScaleFactor: 1,
+      isMobile: false,
+      hasTouch: false,
+      acceptDownloads: false,
+      serviceWorkers: "block"
+    });
+  }
+  const descriptor = profile === "android"
+    ? devices["Pixel 7"]
+    : profile === "ipad"
+      ? devices["iPad (gen 7)"]
+      : devices["iPhone 13"];
   if (!descriptor) throw new Error(`Playwright device descriptor missing for ${profile}`);
   return browser.newContext({ ...descriptor, acceptDownloads: false, serviceWorkers: "block" });
 }
@@ -304,7 +319,7 @@ export class SessionManager {
     let artifactDirectory: string | undefined;
     let tracingStarted = false;
     try {
-      const engine = profile === "android" ? "chromium" : "webkit";
+      const engine = profile === "iphone" || profile === "ipad" ? "webkit" : "chromium";
       const browser = await this.getBrowser(engine);
       context = await this.contextFactory(browser, profile);
       const sessionId = randomUUID();
