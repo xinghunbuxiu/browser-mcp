@@ -336,3 +336,43 @@ try {
     throw new Error("Closed browser Playwright trace ZIP could not be downloaded");
   }
 }
+
+const rotatedPassword = "lixh-ci-rotated-password-2026";
+const passwordChange = await jsonRequest("/api/auth/password", "POST", sessionCookie, {
+  currentPassword: process.env.LIXH_BROWSER_BOOTSTRAP_PASSWORD,
+  newPassword: rotatedPassword
+});
+if (passwordChange.data.passwordChanged !== true ||
+    passwordChange.data.reauthenticationRequired !== true ||
+    !String(passwordChange.headers["set-cookie"] ?? []).includes("Max-Age=0")) {
+  throw new Error("Console password change did not revoke the current login session");
+}
+const oldSessionIdentity = await httpCall("/api/auth/me", "GET", sessionCookie);
+if (JSON.parse(oldSessionIdentity.body.toString("utf8")).authenticated !== false) {
+  throw new Error("Password change did not revoke the previous Console session");
+}
+const revokedOAuthToken = await httpCall("/api/oauth/validate", "GET", null, undefined, {
+  authorization: `Bearer ${tokenData.access_token}`
+});
+if (revokedOAuthToken.status !== 401 ||
+    JSON.parse(revokedOAuthToken.body.toString("utf8")).active !== false) {
+  throw new Error("Password change did not revoke the user's existing OAuth access token");
+}
+const oldPasswordLogin = await httpCall("/api/auth/login", "POST", null, {
+  username: process.env.LIXH_BROWSER_BOOTSTRAP_USERNAME ?? "admin",
+  password: process.env.LIXH_BROWSER_BOOTSTRAP_PASSWORD
+});
+if (oldPasswordLogin.status !== 401) throw new Error("Old password still authenticates after password change");
+const newPasswordLogin = await jsonRequest("/api/auth/login", "POST", null, {
+  username: process.env.LIXH_BROWSER_BOOTSTRAP_USERNAME ?? "admin",
+  password: rotatedPassword
+});
+const rotatedCookie = (newPasswordLogin.headers["set-cookie"] ?? [])
+  .map(value => value.split(";")[0])
+  .find(value => value.startsWith("lixh_browser_console="));
+if (!rotatedCookie) throw new Error("New password did not establish a fresh Console session");
+const rotatedIdentity = await httpCall("/api/auth/me", "GET", rotatedCookie);
+if (JSON.parse(rotatedIdentity.body.toString("utf8")).authenticated !== true) {
+  throw new Error("New password could not establish an authenticated Console session");
+}
+process.stdout.write("Compose E2E passed: password change -> revoke old Console/OAuth credentials -> authenticate with new password.\\n");
