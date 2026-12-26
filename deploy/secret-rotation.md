@@ -41,7 +41,7 @@ The role password in PostgreSQL must be changed explicitly; updating `.env` alon
    docker compose -f compose.yaml exec database psql -U lixh_browser -d lixh_browser
    ```
 
-3. At the `psql` prompt, run `\\password lixh_browser`. Enter the new value at the hidden prompts. Do not use an `ALTER ROLE ... PASSWORD '...'` command containing a literal secret in shell history or logs. Exit with `\\q`.
+3. At the `psql` prompt, run `\password lixh_browser`. Enter the new value at the hidden prompts. Do not use an `ALTER ROLE ... PASSWORD '...'` command containing a literal secret in shell history or logs. Exit with `\q`.
 
 4. Update `LIXH_BROWSER_DATABASE_PASSWORD` in the secret manager and protected `.env` to exactly the new value. The Compose URL embeds this value; avoid characters that require URI percent-encoding, or correctly percent-encode it before use.
 
