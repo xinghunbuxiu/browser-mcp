@@ -29,6 +29,8 @@ This keeps browser login cookies, OAuth endpoints and MCP on one public origin. 
 
 Before relying on a single-host deployment, configure encrypted off-host backups for PostgreSQL and the Runtime artifact volume. Follow [backup-restore.md](backup-restore.md) for the maintenance-window procedure and a destructive restore drill. Keep deployment secrets separately in a secret manager; do not store the production `.env` beside unencrypted database dumps.
 
+Follow [secret-rotation.md](secret-rotation.md) for the current PostgreSQL, Gateway–Runtime token and confidential OAuth client rotation procedures, including the administrator-password limitation.
+
 ## End-to-end validation
 
 The GitHub Actions `deployment-e2e` job builds and starts this Compose stack with isolated CI secrets, then verifies:
