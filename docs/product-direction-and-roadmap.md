@@ -67,7 +67,7 @@ Exit criteria: profile lifecycle and threat model are documented and tested befo
 - [x] Document PostgreSQL, Gateway–Runtime token, confidential OAuth client and account password rotation procedures.
 - [x] Add a non-destructive isolated PostgreSQL + Runtime artifact restore-drill script with checksum verification.
 - [x] Execute the restore drill in the isolated Compose CI deployment, including restoration checks and service restart; the latest mainline CI run passed.
-- [x] Add a deployment preflight for secret quality/independence, public URL consistency, environment-file permissions and Compose host-port exposure; execute it before Compose startup in CI.
+- [x] Add a deployment preflight for secret format/length/independence, public URL consistency, environment-file permissions, Compose host-port exposure and network isolation; execute it before Compose startup in CI.
 - [x] Add automated negative tests for invalid deployment secrets, duplicate settings, mismatched public origins, incorrect MCP resource paths and permissive environment-file modes.
 - [ ] Execute the restore drill against a separately operated test deployment and record the measured recovery result; CI success does not replace a live-environment rehearsal.
 Exit criteria: failures can be investigated, resource limits are visible and operational recovery is repeatable.
