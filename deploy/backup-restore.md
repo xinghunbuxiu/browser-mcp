@@ -68,7 +68,7 @@ echo "Backup created at $backup_dir"
 
 Keep the services stopped until both backup files and the checksum file exist. If any command fails, do not label the backup complete. Restart the stack with `docker compose -f compose.yaml up -d` after resolving the failure.
 
-Copy the backup directory to encrypted off-host storage. Preserve the matching `.env` secrets separately in a secret manager. The bootstrap password is not a substitute for the current administrator password hash stored in PostgreSQL.
+Encrypt the completed backup before it leaves the host. Follow [backup-encryption.md](backup-encryption.md) for age client-side encryption, recovery-key escrow, off-host object-storage controls, verification, retention and key rotation. Preserve the matching `.env` secrets separately in a secret manager. The bootstrap password is not a substitute for the current administrator password hash stored in PostgreSQL.
 
 ## Verify a backup
 
