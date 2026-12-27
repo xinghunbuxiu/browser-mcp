@@ -13,8 +13,10 @@ This Compose stack is aligned with the repository layout. It runs PostgreSQL, th
 ```sh
 cp .env.example .env
 # Replace every placeholder with independently generated secrets.
-docker compose -f compose.yaml config
-docker compose -f compose.yaml up -d --build
+# Keep this file private: chmod 600 .env
+chmod 600 .env
+node preflight.mjs --env-file .env --compose
+docker compose --env-file .env -f compose.yaml up -d --build
 ```
 
 Set `LIXH_BROWSER_CONSOLE_ORIGIN` to the exact public HTTPS origin (scheme, hostname and optional port; no path). Gateway compares browser mutation Origin headers against this fixed value and also requires the request Host to match it. The outer reverse proxy must preserve the public Host; `X-Forwarded-Host` and `X-Forwarded-Proto` are not trusted as identity or Origin inputs. The Console container is the only published application port and binds to host loopback at `127.0.0.1:4173`. Put the public HTTPS reverse proxy in front of it; see [reverse-proxy.md](reverse-proxy.md) for Caddy and Nginx starting configurations and the pre-exposure checklist. The Console Nginx routes:
