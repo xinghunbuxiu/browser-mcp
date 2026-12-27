@@ -19,6 +19,8 @@ node preflight.mjs --env-file .env --compose
 docker compose --env-file .env -f compose.yaml up -d --build
 ```
 
+The preflight rejects placeholder/reused/weak secrets, duplicate keys, inconsistent public URLs, permissive `.env` file modes and unexpected published Compose ports. Run it before every deployment; `--compose` additionally requires Docker Compose and verifies that only the Console loopback port is published. It does not prove that DNS, TLS, firewall rules or upstream proxy behavior are correct.
+
 Set `LIXH_BROWSER_CONSOLE_ORIGIN` to the exact public HTTPS origin (scheme, hostname and optional port; no path). Gateway compares browser mutation Origin headers against this fixed value and also requires the request Host to match it. The outer reverse proxy must preserve the public Host; `X-Forwarded-Host` and `X-Forwarded-Proto` are not trusted as identity or Origin inputs. The Console container is the only published application port and binds to host loopback at `127.0.0.1:4173`. Put the public HTTPS reverse proxy in front of it; see [reverse-proxy.md](reverse-proxy.md) for Caddy and Nginx starting configurations and the pre-exposure checklist. The Console Nginx routes:
 
 - `/` to the static React application.
