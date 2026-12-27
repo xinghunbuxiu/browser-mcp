@@ -64,7 +64,7 @@ server {
         proxy_set_header X-Forwarded-Proto https;
         proxy_set_header X-Forwarded-Host $host;
         proxy_set_header X-Real-IP $remote_addr;
-        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-For $remote_addr;
 
         # MCP Streamable HTTP and OAuth responses may remain open.
         proxy_buffering off;
@@ -76,8 +76,9 @@ server {
 
 Validate the Nginx configuration (`nginx -t`) and reload it only after the
 certificate paths and hostname are correct. If Nginx is itself behind another
-proxy or CDN, configure that upstream trust boundary explicitly; do not blindly
-trust arbitrary client-provided `X-Forwarded-For`, `X-Forwarded-Host` or
+proxy or CDN, configure the Nginx Real IP module with explicit trusted proxy
+CIDRs before using the upstream client address. Do not blindly trust arbitrary
+client-provided `X-Forwarded-For`, `X-Forwarded-Host` or
 `X-Forwarded-Proto` values.
 
 ## Before exposing the hostname
