@@ -1,11 +1,13 @@
 #!/usr/bin/env node
 import { readFile, stat } from "node:fs/promises";
-import { resolve } from "node:path";
+import { resolve, dirname } from "node:path";
+import { fileURLToPath } from "node:url";
 import { execFileSync } from "node:child_process";
 
 const args = process.argv.slice(2);
+const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const composeCheck = args.includes("--compose");
-let envPath = resolve("deploy/.env");
+let envPath = resolve(repoRoot, "deploy/.env");
 for (let i = 0; i < args.length; i++) {
   if (args[i] === "--env-file") {
     if (!args[i + 1]) fail("--env-file requires a path");
@@ -112,7 +114,7 @@ try {
 if (composeCheck) {
   try {
     const rendered = execFileSync("docker", ["compose", "-f", "deploy/compose.yaml", "--env-file", envPath, "config", "--format", "json"], {
-      encoding: "utf8", stdio: ["ignore", "pipe", "pipe"]
+      cwd: repoRoot, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"]
     });
     const config = JSON.parse(rendered);
     const published = [];
