@@ -66,7 +66,8 @@ Exit criteria: profile lifecycle and threat model are documented and tested befo
 - [x] Add self-service password change with current-password verification, session/OAuth grant revocation, browser-session closure and forced reauthentication.
 - [x] Document PostgreSQL, Gateway–Runtime token, confidential OAuth client and account password rotation procedures.
 - [x] Add a non-destructive isolated PostgreSQL + Runtime artifact restore-drill script with checksum verification.
-- [ ] Execute the restore drill against an isolated test deployment and record the measured recovery result; the script has not yet been run against a live Compose stack.
+- [x] Execute the restore drill in the isolated Compose CI deployment, including restoration checks and service restart; the latest mainline CI run passed.
+- [ ] Execute the restore drill against a separately operated test deployment and record the measured recovery result; CI success does not replace a live-environment rehearsal.
 Exit criteria: failures can be investigated, resource limits are visible and operational recovery is repeatable.
 
 ### Stage 5 — Optional capability modules
