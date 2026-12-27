@@ -132,6 +132,27 @@ if (composeCheck) {
         pass("Compose publishes only Console on 127.0.0.1:4173");
       }
     }
+    const networks = config.networks ?? {};
+    if (networks.control?.internal !== true) {
+      fail("Compose control network must be internal");
+    } else {
+      pass("control network is internal");
+    }
+    const serviceNetworks = (name) => Object.keys(config.services?.[name]?.networks ?? {});
+    for (const name of ["database", "browser-runtime", "gateway", "mcp"]) {
+      const attached = serviceNetworks(name);
+      if (!attached.includes("control") || attached.includes("edge") || attached.includes("internet")) {
+        fail(`${name} must attach only to the internal control network`);
+      }
+    }
+    const egressNetworks = serviceNetworks("egress-proxy");
+    if (!egressNetworks.includes("control") || !egressNetworks.includes("internet") || egressNetworks.includes("edge")) {
+      fail("egress-proxy must be the only service bridging control and internet networks");
+    }
+    const consoleNetworks = serviceNetworks("console");
+    if (!consoleNetworks.includes("control") || !consoleNetworks.includes("edge") || consoleNetworks.includes("internet")) {
+      fail("console must attach to control and edge networks, never internet");
+    }
     pass("Docker Compose configuration renders successfully");
   } catch (error) {
     const detail = error.stderr?.toString().trim().split("\n").slice(-3).join(" ");
