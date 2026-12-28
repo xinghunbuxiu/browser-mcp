@@ -24,12 +24,16 @@ done
 [ -s "$recipient_file" ] || { echo "Age recipient file is empty" >&2; exit 1; }
 mkdir -p "$backup_root"
 chmod 700 "$backup_root"
-[ ! -e "$encrypted" ] || { echo "Backup already exists: $encrypted" >&2; exit 1; }
+[ ! -e "$encrypted" ] && [ ! -e "$encrypted.sha256" ] || { echo "Backup or checksum already exists: $encrypted" >&2; exit 1; }
 
 work_dir="$(mktemp -d "$backup_root/.lixh-backup.XXXXXX")"
 services_stopped=0
+backup_complete=0
 cleanup() {
   status=$?
+  if [ "$status" -ne 0 ] && [ "$backup_complete" -eq 0 ]; then
+    rm -f "$encrypted" "$encrypted.sha256"
+  fi
   if [ "$services_stopped" -eq 1 ]; then
     echo "Restarting original Compose services..." >&2
     "${compose[@]}" up -d >/dev/null || status=1
@@ -79,6 +83,7 @@ tar -C "$work_dir" -czf - . | age -r "$recipient" -o "$encrypted"
 chmod 600 "$encrypted"
 sha256sum "$encrypted" > "$encrypted.sha256"
 chmod 600 "$encrypted.sha256"
+backup_complete=1
 
 # Verify that the produced ciphertext can be decrypted and contains a readable archive.
 # The production host deliberately has no decryption identity. Decryption is verified on a separate recovery host.
