@@ -88,6 +88,17 @@ required(env, "LIXH_BROWSER_BOOTSTRAP_USERNAME");
 if (database && !/^[a-f0-9]{64}$/i.test(database)) fail("LIXH_BROWSER_DATABASE_PASSWORD must be 64 hexadecimal characters (openssl rand -hex 32)");
 if (worker && worker.length < 32) fail("LIXH_BROWSER_WORKER_TOKEN must contain at least 32 characters");
 if (bootstrap && bootstrap.length < 12) fail("LIXH_BROWSER_BOOTSTRAP_PASSWORD must contain at least 12 characters");
+const profileKey = env.get("LIXH_BROWSER_PROFILE_ENCRYPTION_KEY")?.trim() ?? "";
+if (profileKey && !/^[a-f0-9]{64}$/i.test(profileKey)) fail("LIXH_BROWSER_PROFILE_ENCRYPTION_KEY must be 64 hexadecimal characters (openssl rand -hex 32)");
+const promotionUrl = env.get("LIXH_BROWSER_PROMOTION_URL")?.trim() ?? "";
+if (promotionUrl) {
+  try {
+    const parsedPromotion = new URL(promotionUrl);
+    if (parsedPromotion.protocol !== "https:" || parsedPromotion.username || parsedPromotion.password || !parsedPromotion.hostname.includes(".")) {
+      fail("LIXH_BROWSER_PROMOTION_URL must be a public HTTPS URL without embedded credentials");
+    }
+  } catch { fail("LIXH_BROWSER_PROMOTION_URL is not a valid URL"); }
+}
 if (new Set([database, worker, bootstrap].filter(Boolean)).size !== [database, worker, bootstrap].filter(Boolean).length) {
   fail("Database, Worker and bootstrap secrets must be independent (all different)");
 }
