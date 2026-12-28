@@ -26,7 +26,7 @@ Transfer only the public recipient to the backup host. Do not transfer the ident
 
 ## Encrypt a completed backup
 
-First create and verify the plaintext backup directory using `backup-restore.md`. Then package and encrypt it. Replace the timestamp with the exact directory name created by the backup procedure:
+On the production host, prefer `bash deploy/backup-create.sh` from the repository root. It reads the public recipient, encrypts the paired database/artifact backup, and optionally uploads and compares the remote ciphertext. The private age identity must remain on a separate recovery host. For a manual packaging workflow, first create and verify the plaintext backup directory using `backup-restore.md`, then package and encrypt it:
 
 ```sh
 set -euo pipefail
@@ -58,7 +58,7 @@ Suggested initial retention for a low-volume self-hosted instance: 7 daily, 4 we
 
 ## Verify and decrypt
 
-Download the ciphertext and checksum to a restricted recovery host. Then:
+Download the ciphertext and checksum to a restricted recovery host that holds an escrowed identity copy. The production backup script intentionally does not perform a decryption test because the private identity must not be installed on the production host. On the recovery host:
 
 ```sh
 set -euo pipefail
