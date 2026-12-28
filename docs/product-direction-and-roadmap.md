@@ -8,6 +8,10 @@ Lixh Browser is currently a personal browser execution platform for use by its o
 
 Commercialization is a possible future direction, not a current delivery requirement.
 
+## Product scope boundary
+
+Lixh Browser is the Browser MCP product: a secure, reliable browser execution service exposed through MCP and its operator Console. Autonomous Agent behavior, natural-language goal orchestration, web search and standalone content-extraction products are not part of the current product scope. Do not redirect core development toward building an Agent platform; prioritize browser sessions, navigation, page understanding, validated interaction, profiles, diagnostics, security and operations.
+
 ## Product principles
 
 1. Self-use first: prioritize the owner's real workflows and operational reliability.
