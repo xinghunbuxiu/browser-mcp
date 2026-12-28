@@ -69,6 +69,7 @@ Exit criteria: profile lifecycle and threat model are documented and tested befo
 - [x] Execute the restore drill in the isolated Compose CI deployment, including restoration checks and service restart; the latest mainline CI run passed.
 - [x] Add a deployment preflight for secret format/length/independence, public URL consistency, environment-file permissions, Compose host-port exposure and network isolation; execute it before Compose startup in CI.
 - [x] Add automated negative tests for invalid deployment secrets, duplicate settings, mismatched public origins, incorrect MCP resource paths and permissive environment-file modes.
+- [ ] Validate the automated encrypted backup creator (`deploy/backup-create.sh`) in CI and an isolated operator environment; confirm plaintext cleanup, service restart on failure, and optional off-host upload verification.
 - [ ] Execute the restore drill against a separately operated test deployment and record the measured recovery result; CI success does not replace a live-environment rehearsal.
 Exit criteria: failures can be investigated, resource limits are visible and operational recovery is repeatable.
 
