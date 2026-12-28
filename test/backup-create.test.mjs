@@ -45,7 +45,7 @@ elif [ "\${1:-}" = "volume" ]; then
 elif [ "\${1:-}" = "run" ]; then
   if [ "\${MOCK_FAIL:-}" = "artifact" ]; then exit 33; fi
   for arg in "$@"; do
-    case "$arg" in /backup:*) dest="\${arg%%:*}" ;; esac
+    case "$arg" in *:/backup) dest="\${arg%:/backup}" ;; esac
   done
   mkdir -p "$dest"
   printf 'mock-artifacts' > "$dest/artifacts.tar.gz"
@@ -65,7 +65,12 @@ cat > "$output"
 set -e
 if [ "\${MOCK_FAIL:-}" = "rclone" ]; then exit 51; fi
 case "$1" in
-  copyto) mkdir -p "$(dirname "$3")"; cp "$2" "$3" ;;
+  copyto)
+    shift
+    if [ "$1" = "--immutable" ]; then shift; fi
+    mkdir -p "$(dirname "$2")"
+    cp "$1" "$2"
+    ;;
   cat) cat "$2" ;;
   *) exit 52 ;;
 esac
