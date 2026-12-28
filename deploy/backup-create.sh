@@ -85,10 +85,14 @@ if [ -n "$rclone_destination" ]; then
   command -v rclone >/dev/null 2>&1 || { echo "LIXH_BACKUP_RCLONE_DEST is set but rclone is missing" >&2; exit 1; }
   remote_cipher="${rclone_destination%/}/$(basename "$encrypted")"
   remote_checksum="$remote_cipher.sha256"
-  rclone copyto "$encrypted" "$remote_cipher"
-  rclone copyto "$encrypted.sha256" "$remote_checksum"
-  rclone check --download "$encrypted" "$remote_cipher"
-  rclone check --download "$encrypted.sha256" "$remote_checksum"
+  rclone copyto --immutable "$encrypted" "$remote_cipher"
+  rclone copyto --immutable "$encrypted.sha256" "$remote_checksum"
+  local_cipher_hash="$(sha256sum "$encrypted" | awk '{print $1}')"
+  remote_cipher_hash="$(rclone cat "$remote_cipher" | sha256sum | awk '{print $1}')"
+  local_checksum_hash="$(sha256sum "$encrypted.sha256" | awk '{print $1}')"
+  remote_checksum_hash="$(rclone cat "$remote_checksum" | sha256sum | awk '{print $1}')"
+  [ "$local_cipher_hash" = "$remote_cipher_hash" ] || { echo "Remote ciphertext checksum mismatch" >&2; exit 1; }
+  [ "$local_checksum_hash" = "$remote_checksum_hash" ] || { echo "Remote checksum sidecar mismatch" >&2; exit 1; }
   echo "Encrypted backup uploaded and remotely verified: $remote_cipher"
 else
   echo "No LIXH_BACKUP_RCLONE_DEST configured; encrypted backup remains local."
