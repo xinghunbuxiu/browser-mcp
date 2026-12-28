@@ -99,7 +99,7 @@ function requiredBrowserScope(method, pathname) {
   }
   const session = sessionIdFrom(pathname);
   if (!session) return null;
-  if (session.suffix === "close" && method === "POST") return oauthScope.sessionsClose;
+  if (["close", "complete"].includes(session.suffix) && method === "POST") return oauthScope.sessionsClose;
   if (session.suffix === "events" && method === "GET") return oauthScope.sessionsRead;
   if (session.suffix === "diagnostics" && method === "GET") return oauthScope.sessionsRead;
   if (session.suffix === "snapshot" && method === "GET") return oauthScope.sessionsRead;
@@ -203,7 +203,7 @@ async function bodyJson(req) {
   return JSON.parse(Buffer.concat(chunks).toString("utf8"));
 }
 function sessionIdFrom(path) {
-  const match = path.match(/^\/api\/lixh-browser\/sessions\/([0-9a-f-]{36})(?:\/(events|diagnostics|actions|snapshot|close|back|forward|artifacts(?:\/[a-zA-Z0-9._-]+)?))?$/i);
+  const match = path.match(/^\/api\/lixh-browser\/sessions\/([0-9a-f-]{36})(?:\/(events|diagnostics|actions|snapshot|close|complete|back|forward|artifacts(?:\/[a-zA-Z0-9._-]+)?))?$/i);
   return match ? { id: match[1], suffix: match[2] ?? "" } : null;
 }
 async function callWorker(path, method, body) {
@@ -641,7 +641,11 @@ const server = createServer(async (req, res) => {
         await client.query("ROLLBACK");
         return json(res, 429, { error: "user active browser session limit reached", limit: sessionPolicy.maxActiveSessionsPerUser });
       }
-      const result = await callWorker("/v1/sessions", "POST", { profile: body.profile });
+      const result = await callWorker("/v1/sessions", "POST", {
+        profile: body.profile,
+        ownerId: user.id,
+        persistLoginState: body.persistLoginState === true
+      });
       if (result.status >= 200 && result.status < 300 && result.data.session?.sessionId) {
         const id = result.data.session.sessionId;
         createdWorkerSessionId = id;
@@ -823,7 +827,7 @@ const server = createServer(async (req, res) => {
     );
     if (!ownership.rowCount) return json(res, 404, { error: "session not found" });
     const lifecycleState = ownership.rows[0].status;
-    if (session.suffix === "close" && req.method === "POST") {
+    if (["close", "complete"].includes(session.suffix) && req.method === "POST") {
       let client;
       try {
         client = await database.pool.connect();
@@ -855,7 +859,8 @@ const server = createServer(async (req, res) => {
           await client.query("COMMIT");
           return json(res, 404, { error: "session not found" });
         }
-        const result = await callWorker(`/v1/sessions/${session.id}/close`, "POST");
+        const workerAction = session.suffix === "complete" ? "complete" : "close";
+        const result = await callWorker(`/v1/sessions/${session.id}/${workerAction}`, "POST");
         if (result.status >= 200 && result.status < 300) {
           await client.query(
             "UPDATE browser_session_ownership SET lifecycle_state = 'closed', closed_at = now() WHERE worker_session_id = $1 AND user_id = $2 AND lifecycle_state = 'active'",
