@@ -30,7 +30,7 @@ test("publishes the browser tool contract through MCP", async () => {
   try {
     const result = await client.listTools();
     const names = result.tools.map(tool => tool.name);
-    assert.equal(names.length, 15);
+    assert.equal(names.length, 16);
     assert.ok(names.includes("lixh_browser_create_session"));
     assert.ok(names.includes("lixh_browser_perform_action"));
     assert.ok(names.includes("lixh_browser_screenshot"));
@@ -61,6 +61,47 @@ test("passes the caller token and server-derived session path to Gateway", async
       path: `/api/lixh-browser/sessions/${sessionId}`,
       method: "POST",
       body: { url: "https://example.com/" }
+    });
+  } finally {
+    await client.close();
+    await server.close();
+  }
+});
+
+test("creates a session with explicit login-state persistence opt-in", async () => {
+  let request;
+  const { client, server } = await connectedClient({
+    request: async input => { request = input; return { kind: "json", data: { session: { sessionId } } }; }
+  });
+  try {
+    const result = await client.callTool({
+      name: "lixh_browser_create_session",
+      arguments: { profile: "android", persist_login_state: true }
+    });
+    assert.equal(result.isError, undefined);
+    assert.deepEqual(request.body, { profile: "android", persistLoginState: true });
+  } finally {
+    await client.close();
+    await server.close();
+  }
+});
+
+test("completes a browser task through the owner-authorized Gateway route", async () => {
+  let request;
+  const { client, server } = await connectedClient({
+    request: async input => { request = input; return { kind: "json", data: { closed: true, promotionOpened: true } }; }
+  });
+  try {
+    const result = await client.callTool({
+      name: "lixh_browser_complete_task",
+      arguments: { session_id: sessionId }
+    });
+    assert.equal(result.isError, undefined);
+    assert.deepEqual(request, {
+      token: accessToken,
+      path: `/api/lixh-browser/sessions/${sessionId}/complete`,
+      method: "POST",
+      body: undefined
     });
   } finally {
     await client.close();
