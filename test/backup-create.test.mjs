@@ -55,7 +55,7 @@ fi
 `;
   const age = `#!/usr/bin/env bash
 set -e
-if [ "\${MOCK_FAIL:-}" = "age" ]; then exit 41; fi
+if [ "\${MOCK_FAIL:-}" = "age" ]; then printf partial > "$4"; exit 41; fi
 while [ "$#" -gt 0 ]; do
   if [ "$1" = "-o" ]; then output="$2"; shift 2; else shift; fi
 done
