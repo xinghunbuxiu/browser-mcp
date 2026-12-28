@@ -88,7 +88,7 @@ test("gateway authenticates users, proxies owned sessions and protects Worker to
     }
     if (url.pathname.endsWith("/events")) { res.end(JSON.stringify({ events: [] })); return; }
     if (url.pathname.endsWith("/screenshot")) { res.setHeader("content-type", "image/jpeg"); res.end(Buffer.from([0xff, 0xd8, 0xff, 0xd9])); return; }
-    if (url.pathname.endsWith("/close")) { workerCloseRequests += 1; if (closeGate) { closeGate.started(); await closeGate.releasePromise; } const sessionId = url.pathname.split("/")[3]; workerSessions.delete(sessionId); workerClosedSessions.add(sessionId); res.end(JSON.stringify({ closed: true, traceStored: true })); return; }
+    if (url.pathname.endsWith("/close") || url.pathname.endsWith("/complete")) { workerCloseRequests += 1; if (closeGate) { closeGate.started(); await closeGate.releasePromise; } const sessionId = url.pathname.split("/")[3]; workerSessions.delete(sessionId); workerClosedSessions.add(sessionId); res.end(JSON.stringify({ closed: true, traceStored: true, promotionConfigured: url.pathname.endsWith("/complete"), promotionOpened: url.pathname.endsWith("/complete") })); return; }
     res.end(JSON.stringify({ event: { outcome: "success" } }));
   });
   worker.listen(workerPort, "127.0.0.1");
@@ -474,12 +474,15 @@ test("gateway authenticates users, proxies owned sessions and protects Worker to
   });
   assert.equal(missingCloseScope.status, 403);
   assert.equal((await missingCloseScope.json()).error, "insufficient_scope");
+  const missingCompleteScope = await fetch(base + "/api/lixh-browser/sessions/" + consoleSessionId + "/complete", { method: "POST", headers: rotatedHeaders });
+  assert.equal(missingCompleteScope.status, 403, "task completion must require the close permission");
   const traceBeforeClose = await fetch(base + "/api/lixh-browser/sessions/" + consoleSessionId + "/artifacts", { headers });
   assert.equal(traceBeforeClose.status, 409, "trace artifacts must not be exposed while the BrowserContext is active");
-  const consoleSessionClosed = await fetch(base + "/api/lixh-browser/sessions/" + consoleSessionId + "/close", {
+  const consoleSessionClosed = await fetch(base + "/api/lixh-browser/sessions/" + consoleSessionId + "/complete", {
     method: "POST", headers
   });
-  assert.equal(consoleSessionClosed.status, 200, "the Console owner must be able to close its own MCP-adjacent session");
+  assert.equal(consoleSessionClosed.status, 200, "the Console owner must be able to complete its browser task");
+  assert.equal((await consoleSessionClosed.json()).promotionOpened, true, "task completion must call the Runtime completion endpoint");
   const traceManifestResponse = await fetch(base + "/api/lixh-browser/sessions/" + consoleSessionId + "/artifacts", { headers });
   assert.equal(traceManifestResponse.status, 200, "the owner can read the archived trace manifest after close");
   assert.equal((await traceManifestResponse.json()).manifest.sessionId, consoleSessionId);
