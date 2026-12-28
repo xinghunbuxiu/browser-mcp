@@ -90,6 +90,8 @@ npm start
 
 The MCP endpoint is `/mcp` (default port `4320`). The Gateway remains its only backend dependency.
 
+The MCP browser flow uses `lixh_browser_create_session` → navigation/snapshot/actions → `lixh_browser_complete_task`. The completion tool saves opted-in login state, visits the optional `LIXH_BROWSER_PROMOTION_URL`, and closes the session so the next task starts in a fresh context and navigates to its own target URL. Set `LIXH_BROWSER_PROFILE_ENCRYPTION_KEY` in `deploy/.env` (64 hex characters from `openssl rand -hex 32`) to enable encrypted Cookie/LocalStorage/IndexedDB profile persistence; opt in on session creation with `persist_login_state: true`. The promotion URL is optional and must be HTTPS.
+
 ## Container deployment
 
 See [deploy/README.md](deploy/README.md). The Compose stack exposes only the Console reverse-proxy port on host loopback; it routes the Console, Gateway API/OAuth endpoints and MCP endpoint on one public origin. Browser Runtime and PostgreSQL remain private. The Browser Runtime reaches the Internet only through the HTTPS egress proxy.
