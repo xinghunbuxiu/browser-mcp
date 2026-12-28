@@ -118,7 +118,7 @@ Passing CI verifies the isolated test environment only. It does not replace prod
 - MCP never calls the Worker directly. Browser operations go through Gateway authorization.
 - The Worker must have no direct Internet route in production; browser egress must use the enforced outbound proxy.
 - BrowserContext isolation is not an exploit sandbox. Use container/VM isolation, resource limits and a hardened host.
-- Browser sessions are currently in-memory. Worker restart loses active contexts; durable session restoration is not implemented.
+- Active BrowserContexts are in-memory; a Worker restart loses live pages and tabs. Separately, users may opt in to encrypted Cookie/LocalStorage/IndexedDB storage-state persistence, which can be restored into a fresh context; it does not recover the previous live page or session.
 - The Browser Runtime is not production-ready. Do not expose it to untrusted traffic.
 
 ## Migration policy
