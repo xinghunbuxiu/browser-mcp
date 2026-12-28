@@ -59,7 +59,7 @@ export function registerBrowserTools(server, gateway, token, authChallenge) {
     {}, "browser.sessions.read", () => call("/api/lixh-browser/sessions"));
 
   registerTool("lixh_browser_create_session",
-    "Create an isolated Android (Chromium) or iPhone (WebKit) browser session for the authenticated user.",
+    "Create an isolated Android (Chromium) or iPhone (WebKit) browser session. Set persist_login_state=true only when the user wants this account and device profile to save and restore website login state.",
     { profile: z.enum(["android", "iphone"]), persist_login_state: z.boolean().optional() }, "browser.sessions.create",
     ({ profile, persist_login_state }) => call("/api/lixh-browser/sessions", "POST", { profile, persistLoginState: persist_login_state === true }));
 
