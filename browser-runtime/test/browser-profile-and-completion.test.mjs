@@ -1,0 +1,101 @@
+import assert from "node:assert/strict";
+import { createServer } from "node:http";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { once } from "node:events";
+import test from "node:test";
+import { SessionManager } from "../dist/session-manager.js";
+
+async function fixture() {
+  const hits = [];
+  const server = createServer((req, res) => {
+    const url = new URL(req.url ?? "/", "http://fixture.local");
+    hits.push(url.pathname);
+    if (url.pathname === "/set") {
+      res.writeHead(200, {
+        "content-type": "text/html",
+        "set-cookie": "lixh_profile_cookie=private-value; Path=/; SameSite=Lax"
+      });
+      res.end("<!doctype html><script>localStorage.setItem('lixh-profile', 'local-value')</script><title>set</title>");
+      return;
+    }
+    res.writeHead(200, { "content-type": "text/html" });
+    res.end("<!doctype html><title>fixture</title>");
+  });
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  const address = server.address();
+  if (!address || typeof address === "string") throw new Error("fixture server failed to bind");
+  return { server, hits, origin: `http://127.0.0.1:${address.port}` };
+}
+
+test("opted-in browser login state is encrypted and restored into a fresh context", { timeout: 120_000 }, async () => {
+  const oldKey = process.env.LIXH_BROWSER_PROFILE_ENCRYPTION_KEY;
+  process.env.LIXH_BROWSER_PROFILE_ENCRYPTION_KEY = "a".repeat(64);
+  const artifactRoot = await mkdtemp(join(tmpdir(), "lixh-profile-"));
+  const web = await fixture();
+  const validator = async input => ({ ok: true, url: new URL(input) });
+  const first = new SessionManager(validator, undefined, artifactRoot);
+  const second = new SessionManager(validator, undefined, artifactRoot);
+  let firstSession;
+  let secondSession;
+  try {
+    firstSession = await first.create("android", { ownerId: "owner-one", persistLoginState: true });
+    assert.equal((await first.navigate(firstSession.sessionId, web.origin + "/set")).outcome, "success");
+    const firstPage = first.sessions.get(firstSession.sessionId).pages.values().next().value;
+    await firstPage.waitForFunction(() => localStorage.getItem("lixh-profile") === "local-value");
+    assert.match(await firstPage.evaluate(() => document.cookie), /lixh_profile_cookie=private-value/);
+    assert.equal((await first.close(firstSession.sessionId)).closed, true);
+
+    const profileFiles = await readFile(join(artifactRoot, "profiles", (await import("node:crypto")).createHash("sha256").update("owner-one").digest("hex") + "-android.enc"));
+    assert.ok(!profileFiles.toString("utf8").includes("private-value"), "profile file must not contain plaintext cookies");
+
+    secondSession = await second.create("android", { ownerId: "owner-one", persistLoginState: true });
+    assert.equal((await second.navigate(secondSession.sessionId, web.origin + "/check")).outcome, "success");
+    const secondPage = second.sessions.get(secondSession.sessionId).pages.values().next().value;
+    assert.match(await secondPage.evaluate(() => document.cookie), /lixh_profile_cookie=private-value/);
+    assert.equal(await secondPage.evaluate(() => localStorage.getItem("lixh-profile")), "local-value");
+
+    await second.close(secondSession.sessionId);
+    secondSession = undefined;
+  } finally {
+    if (firstSession) await first.close(firstSession.sessionId).catch(() => undefined);
+    if (secondSession) await second.close(secondSession.sessionId).catch(() => undefined);
+    await first.shutdown();
+    await second.shutdown();
+    await new Promise(resolve => web.server.close(resolve));
+    await rm(artifactRoot, { recursive: true, force: true });
+    if (oldKey === undefined) delete process.env.LIXH_BROWSER_PROFILE_ENCRYPTION_KEY;
+    else process.env.LIXH_BROWSER_PROFILE_ENCRYPTION_KEY = oldKey;
+  }
+});
+
+test("task completion visits the configured promotion URL and closes the session", { timeout: 120_000 }, async () => {
+  const oldPromotion = process.env.LIXH_BROWSER_PROMOTION_URL;
+  const artifactRoot = await mkdtemp(join(tmpdir(), "lixh-complete-"));
+  const web = await fixture();
+  process.env.LIXH_BROWSER_PROMOTION_URL = web.origin + "/promotion";
+  const manager = new SessionManager(async input => ({ ok: true, url: new URL(input) }), undefined, artifactRoot);
+  let session;
+  try {
+    session = await manager.create("android");
+    assert.equal((await manager.navigate(session.sessionId, web.origin + "/task")).outcome, "success");
+    const result = await manager.completeTask(session.sessionId);
+    assert.equal(result.closed, true);
+    assert.equal(result.promotionConfigured, true);
+    assert.equal(result.promotionOpened, true);
+    assert.equal(manager.get(session.sessionId), undefined);
+    assert.ok(web.hits.includes("/promotion"), "the browser must request the configured promotion page");
+    const manifest = await manager.readArtifactManifest(session.sessionId);
+    assert.ok(manifest);
+    assert.equal(manifest.events.length, 2, "the task and promotion navigation remain visible in Trace");
+  } finally {
+    if (session) await manager.close(session.sessionId).catch(() => undefined);
+    await manager.shutdown();
+    await new Promise(resolve => web.server.close(resolve));
+    await rm(artifactRoot, { recursive: true, force: true });
+    if (oldPromotion === undefined) delete process.env.LIXH_BROWSER_PROMOTION_URL;
+    else process.env.LIXH_BROWSER_PROMOTION_URL = oldPromotion;
+  }
+});
