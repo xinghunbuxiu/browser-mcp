@@ -40,7 +40,9 @@ cleanup() {
   fi
   exit "$status"
 }
-trap cleanup EXIT INT TERM
+trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
 
 services_stopped=1
 "${compose[@]}" stop console mcp gateway browser-runtime
