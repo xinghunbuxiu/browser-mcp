@@ -70,6 +70,25 @@ Keep the services stopped until both backup files and the checksum file exist. I
 
 Encrypt the completed backup before it leaves the host. Follow [backup-encryption.md](backup-encryption.md) for age client-side encryption, recovery-key escrow, off-host object-storage controls, verification, retention and key rotation. Preserve the matching `.env` secrets separately in a secret manager. The bootstrap password is not a substitute for the current administrator password hash stored in PostgreSQL.
 
+## Create an encrypted backup with the automation script
+
+The repository includes `backup-create.sh`. It creates the paired database/artifact backup, writes a non-secret manifest and checksums, encrypts the package with the configured age recipient, optionally uploads the ciphertext with rclone, and verifies the uploaded bytes. It removes its temporary plaintext working directory and restarts the application services on success or failure.
+
+Prerequisites: Docker Compose, `age`, `sha256sum`, `tar`, a configured `deploy/.env`, and a public age recipient file. The private age identity is deliberately not required or accepted on the production host.
+
+```sh
+cd /path/to/browser-mcp
+export LIXH_BACKUP_AGE_RECIPIENT_FILE="$HOME/.config/age/lixh-backup-recipient.txt"
+export LIXH_BACKUP_ROOT="$HOME/lixh-browser-backups"
+# Optional: configure an rclone remote and destination prefix first.
+export LIXH_BACKUP_RCLONE_DEST="remote:lixh-browser-backups"
+bash deploy/backup-create.sh
+```
+
+If `LIXH_BACKUP_RCLONE_DEST` is unset, the encrypted archive and checksum remain local; the script does not claim an off-host backup exists. If it is set, rclone uploads both files and performs download-backed comparisons. Configure bucket versioning, immutable retention and a second failure-domain copy at the storage provider; the script does not create those provider policies or prune backups.
+
+The script stops Console, MCP, Gateway and Runtime during the paired snapshot and attempts to restart them on every exit path. It does not stop an external reverse proxy, so the operator must place ingress into maintenance mode before running it. Do not run it against a production system without an approved maintenance window.
+
 ## Verify a backup
 
 ```sh
