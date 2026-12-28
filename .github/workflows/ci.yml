@@ -89,6 +89,8 @@ jobs:
       LIXH_BROWSER_OAUTH_CIMD_ALLOWED_HOSTS: chatgpt.com
     steps:
       - uses: actions/checkout@v4
+      - name: Validate backup script shell syntax
+        run: bash -n deploy/backup-create.sh deploy/backup-restore-smoke.sh
       - uses: actions/setup-node@v4
         with:
           node-version: 22
@@ -122,8 +124,6 @@ jobs:
         run: docker compose --env-file deploy/.env -f deploy/compose.yaml -f deploy/compose.dns-rebinding.yaml exec -T gateway node src/dns-rebinding-smoke.mjs
       - name: Exercise login, browser navigation, egress and screenshot through Console
         run: node deploy/smoke-test.mjs
-      - name: Validate backup script shell syntax
-        run: bash -n deploy/backup-create.sh deploy/backup-restore-smoke.sh
       - name: Verify PostgreSQL and Runtime artifact backup/restore
         env:
           LIXH_BROWSER_DNS_REBINDING_COMPOSE: "1"
