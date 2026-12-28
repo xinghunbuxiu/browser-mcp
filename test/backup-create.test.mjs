@@ -26,7 +26,7 @@ async function fixture(t, failures = {}) {
 set -e
 printf '%s\\n' "$*" >> "${log}"
 if [ "${1:-}" = "compose" ]; then
-  shift 6
+  shift 5
   command="${1:-}"; shift || true
   case "$command" in
     stop) exit 0 ;;
