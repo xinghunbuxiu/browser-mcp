@@ -60,8 +60,8 @@ export function registerBrowserTools(server, gateway, token, authChallenge) {
 
   registerTool("lixh_browser_create_session",
     "Create an isolated Android (Chromium) or iPhone (WebKit) browser session for the authenticated user.",
-    { profile: z.enum(["android", "iphone"]) }, "browser.sessions.create",
-    ({ profile }) => call("/api/lixh-browser/sessions", "POST", { profile }));
+    { profile: z.enum(["android", "iphone"]), persist_login_state: z.boolean().optional() }, "browser.sessions.create",
+    ({ profile, persist_login_state }) => call("/api/lixh-browser/sessions", "POST", { profile, persistLoginState: persist_login_state === true }));
 
   registerTool("lixh_browser_navigate",
     "Navigate the active tab in one of your browser sessions to an HTTP or HTTPS URL.",
@@ -131,8 +131,13 @@ export function registerBrowserTools(server, gateway, token, authChallenge) {
     { session_id: sessionId }, "browser.sessions.read",
     ({ session_id }) => call(`${sessionPath(session_id)}/screenshot`));
 
+  registerTool("lixh_browser_complete_task",
+    "Finish the current browser task. Saves opted-in login state, visits the configured promotion page once, then closes the session and finalizes its Trace. Start a new session and navigate to the next task URL for the next task.",
+    { session_id: sessionId }, "browser.sessions.close",
+    ({ session_id }) => call(`${sessionPath(session_id)}/complete`, "POST"));
+
   registerTool("lixh_browser_close_session",
-    "Close one of your browser sessions and release its runtime resources.",
+    "Close one of your browser sessions and release its runtime resources without opening a promotion page.",
     { session_id: sessionId }, "browser.sessions.close",
     ({ session_id }) => call(`${sessionPath(session_id)}/close`, "POST"));
 }
