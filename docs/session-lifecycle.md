@@ -34,8 +34,8 @@ The first implementation does **not** restore a BrowserContext after Runtime res
 
 - A lost context cannot be represented as active.
 - A replacement session receives a new session ID and starts with a clean context.
-- Cookies, local storage and other profile data are not restored implicitly.
-- A future opt-in persistence feature must define encryption at rest, per-user isolation, consent, retention, revocation and import/export semantics before implementation.
+- Cookies and local storage are not restored implicitly. The implemented opt-in profile feature restores Playwright storage state only when the session is created with `persist_login_state: true` and the Runtime has a valid encryption key.
+- Saved state is AES-256-GCM encrypted and scoped to the Gateway-derived owner and device profile. It does not restore a live BrowserContext, tabs, current URL or page history.
 
 ## Reconciliation and concurrency
 
@@ -88,9 +88,10 @@ Implemented:
 Not implemented yet:
 
 - Multi-worker routing and per-worker session reconciliation. The current deployment contract remains one configured Runtime endpoint.
-- Durable browser profile storage or BrowserContext recovery. A Runtime restart still loses all live contexts.
+- Automatic BrowserContext recovery. A Runtime restart still loses all live contexts, pages and tabs.
+- Profile import/export, key rotation workflows and account-deletion cleanup for stored profiles.
 - A Console history view for closed/expired/lost sessions beyond the startup notice.
-The lifecycle implementation is a safe loss-detection and resource-expiry baseline, not BrowserContext persistence or a production-readiness claim.
+The lifecycle implementation remains a loss-detection and resource-expiry baseline. Opt-in login-state persistence is a separate encrypted profile feature; it does not provide BrowserContext recovery or a production-readiness claim.
 
 
 ## Unexpected Runtime browser loss
