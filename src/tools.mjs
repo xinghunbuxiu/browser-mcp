@@ -137,7 +137,7 @@ export function registerBrowserTools(server, gateway, token, authChallenge) {
     ({ session_id }) => call(`${sessionPath(session_id)}/complete`, "POST"));
 
   registerTool("lixh_browser_close_session",
-    "Close one of your browser sessions and release its runtime resources without opening a promotion page.",
+    "Manually stop a browser session without a promotion visit. For a normally completed task, use lixh_browser_complete_task instead.",
     { session_id: sessionId }, "browser.sessions.close",
     ({ session_id }) => call(`${sessionPath(session_id)}/close`, "POST"));
 }
