@@ -20,7 +20,7 @@ LIXH_BROWSER_WORKER_TOKEN='replace-with-a-long-random-secret' npm run dev
 The worker binds to loopback by default (`LIXH_BROWSER_WORKER_HOST=127.0.0.1`). The isolated container deployment overrides this to `0.0.0.0` only inside its private Docker network. The worker exposes:
 
 - `GET /health` — process health and Node version.
-- `POST /v1/sessions` — create a session with `{"profile":"android"}` or `{"profile":"iphone"}`.
+- `POST /v1/sessions` — create a session with `{"profile":"android"}` or `{"profile":"iphone"}`. Optional trusted-Gateway fields `ownerId` and `persistLoginState:true` restore an owner-scoped encrypted profile; never call this endpoint from a public client.
 - `POST /v1/sessions/{uuid}/back` and `/forward` — traverse browser history on the active tab.
 - `GET /v1/sessions/{uuid}/tabs` — list tabs with sanitized URL, title and active state.
 - `POST /v1/sessions/{uuid}/tabs` — create a blank tab; `POST /v1/sessions/{uuid}/tabs/{tabId}/activate` and `/close` switch or close a tab. A session is limited to five tabs; the last tab cannot be closed.
@@ -30,6 +30,9 @@ The worker binds to loopback by default (`LIXH_BROWSER_WORKER_HOST=127.0.0.1`). 
 - `GET /v1/sessions/{uuid}/events` — retrieve the bounded in-memory action timeline.
 - `GET /v1/sessions/{uuid}/screenshot` — capture the active page as a JPEG; requires the Worker bearer token and an existing session.
 - `POST /v1/sessions/{uuid}/close` — close the session and finalize its Trace.
+- `POST /v1/sessions/{uuid}/complete` — save opted-in login state before the promotion visit, navigate to `LIXH_BROWSER_PROMOTION_URL` when configured, then close and archive the session. Promotion navigation failure does not block cleanup.
+
+Login-state persistence is opt-in per session (`persistLoginState:true`). The Worker encrypts Playwright `storageState` (cookies, localStorage and supported IndexedDB state) with AES-256-GCM under `LIXH_BROWSER_PROFILE_ENCRYPTION_KEY` (64 hex characters), scoped by the Gateway-derived owner identity and device profile. The key must remain stable; without it, persistence requests are rejected. State is saved on normal close and before the promotion page is opened. The promotion page is never saved into the user profile.
 
 Android uses Playwright Chromium with the Pixel 7 descriptor. iPhone uses Playwright WebKit with the iPhone 13 descriptor. These are emulated browser contexts, not real devices or a real WeChat runtime.
 
