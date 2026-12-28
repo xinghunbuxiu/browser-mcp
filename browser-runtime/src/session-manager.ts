@@ -1,5 +1,5 @@
-import { randomUUID } from "node:crypto";
-import { mkdir, readFile, readdir, rm, stat, statfs, writeFile } from "node:fs/promises";
+import { createCipheriv, createDecipheriv, createHash, randomBytes, randomUUID } from "node:crypto";
+import { mkdir, readFile, readdir, rename, rm, stat, statfs, writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { chromium, devices, webkit, type Browser, type BrowserContext, type Page, type Request } from "playwright";
 import { validateExternalUrl } from "./safe-url.js";
@@ -71,6 +71,8 @@ type ActiveSession = SessionSummary & {
   traceRecording: boolean;
   traceStored: boolean;
   traceTruncated: boolean;
+  ownerId: string | null;
+  persistLoginState: boolean;
   pageCommandTail: Promise<void>;
 };
 
@@ -94,6 +96,7 @@ const ACTION_TIMEOUT_MS = 10_000;
 const MAX_SELECTOR_LENGTH = 256;
 const MAX_INPUT_LENGTH = 2_048;
 const ARTIFACT_ROOT = resolve(process.env.LIXH_BROWSER_ARTIFACT_DIR ?? "./private-artifacts");
+const PROFILE_DIRECTORY = resolve(ARTIFACT_ROOT, "profiles");
 const ARTIFACT_RETENTION_MS = positiveIntegerSetting("LIXH_BROWSER_ARTIFACT_RETENTION_HOURS", 24) * 60 * 60 * 1000;
 function percentageSetting(name: string, fallback: number): number {
   const raw = process.env[name];
@@ -109,10 +112,10 @@ const ARTIFACT_FREE_CRITICAL_PERCENT = percentageSetting("LIXH_BROWSER_HEALTH_AR
 if (CONTAINER_MEMORY_CRITICAL_PERCENT <= CONTAINER_MEMORY_WARNING_PERCENT) throw new Error("Container memory critical threshold must exceed warning threshold");
 if (ARTIFACT_FREE_CRITICAL_PERCENT >= ARTIFACT_FREE_WARNING_PERCENT) throw new Error("Artifact free-space critical threshold must be below warning threshold");
 
-export async function createDeviceContext(browser: Browser, profile: DeviceProfile): Promise<BrowserContext> {
+export async function createDeviceContext(browser: Browser, profile: DeviceProfile, storageState?: Awaited<ReturnType<BrowserContext["storageState"]>>): Promise<BrowserContext> {
   const descriptor = profile === "android" ? devices["Pixel 7"] : devices["iPhone 13"];
   if (!descriptor) throw new Error(`Playwright device descriptor missing for ${profile}`);
-  return browser.newContext({ ...descriptor, acceptDownloads: false, serviceWorkers: "block" });
+  return browser.newContext({ ...descriptor, ...(storageState ? { storageState } : {}), acceptDownloads: false, serviceWorkers: "block" });
 }
 
 function safeDiagnosticText(input: string): string {
@@ -294,7 +297,7 @@ export class SessionManager {
     }
   }
 
-  async create(profile: DeviceProfile): Promise<SessionSummary> {
+  async create(profile: DeviceProfile, options: { ownerId?: string; persistLoginState?: boolean } = {}): Promise<SessionSummary> {
     if (this.sessions.size + this.pendingCreates + this.pendingCloses >= MAX_ACTIVE_SESSIONS) {
       throw new Error("worker session capacity reached");
     }
@@ -305,8 +308,12 @@ export class SessionManager {
     let tracingStarted = false;
     try {
       const engine = profile === "android" ? "chromium" : "webkit";
+      const ownerId = options.ownerId ?? null;
+      const persistLoginState = options.persistLoginState === true;
+      if (persistLoginState && !ownerId) throw new Error("owner identity is required to persist browser login state");
+      const storageState = persistLoginState ? await this.readProfileState(ownerId!, profile) : undefined;
       const browser = await this.getBrowser(engine);
-      context = await this.contextFactory(browser, profile);
+      context = await this.contextFactory(browser, profile, storageState);
       const sessionId = randomUUID();
       artifactDirectory = resolve(this.artifactRoot, sessionId);
 
@@ -435,7 +442,7 @@ export class SessionManager {
         sessionId, profile, engine, browserVersion: browser.version(), createdAt: new Date().toISOString()
       };
       this.sessions.set(sessionId, {
-        ...summary, browser, context, pages, pageIds, activePageId, registerPage, artifactDirectory, events: [], diagnostics, sequence: 0, closing: false, activeOperations: 0, pendingTabs: 0, documentVersions, elementReferences, snapshotIds, navigationUncertainTabs, screenshots: [], traceRecording: true, traceStored: false, traceTruncated: false, pageCommandTail: Promise.resolve()
+        ...summary, browser, context, pages, pageIds, activePageId, registerPage, artifactDirectory, events: [], diagnostics, sequence: 0, closing: false, activeOperations: 0, pendingTabs: 0, documentVersions, elementReferences, snapshotIds, navigationUncertainTabs, screenshots: [], traceRecording: true, traceStored: false, traceTruncated: false, ownerId, persistLoginState, pageCommandTail: Promise.resolve()
       });
       context.on("close", () => {
         const active = this.sessions.get(sessionId);
@@ -932,7 +939,56 @@ export class SessionManager {
       .map(event => ({ ...event }));
   }
 
-  async close(sessionId: string): Promise<{ closed: boolean; traceStored?: boolean; artifactsStored?: boolean }> {
+  private async readProfileState(ownerId: string, profile: DeviceProfile): Promise<Awaited<ReturnType<BrowserContext["storageState"]>> | undefined> {
+    const rawKey = process.env.LIXH_BROWSER_PROFILE_ENCRYPTION_KEY ?? "";
+    if (!/^[0-9a-f]{64}$/i.test(rawKey)) throw new Error("LIXH_BROWSER_PROFILE_ENCRYPTION_KEY must be a 32-byte hex key to restore login state");
+    const ownerHash = createHash("sha256").update(ownerId).digest("hex");
+    const path = resolve(PROFILE_DIRECTORY, `${ownerHash}-${profile}.enc`);
+    let encrypted: Buffer;
+    try { encrypted = await readFile(path); } catch (error) { if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined; throw error; }
+    if (encrypted.length < 29) throw new Error("saved browser profile is invalid");
+    const decipher = createDecipheriv("aes-256-gcm", Buffer.from(rawKey, "hex"), encrypted.subarray(0, 12));
+    decipher.setAuthTag(encrypted.subarray(12, 28));
+    const plaintext = Buffer.concat([decipher.update(encrypted.subarray(28)), decipher.final()]);
+    return JSON.parse(plaintext.toString("utf8")) as Awaited<ReturnType<BrowserContext["storageState"]>>;
+  }
+
+  private async saveProfileState(session: ActiveSession): Promise<boolean> {
+    if (!session.persistLoginState || !session.ownerId) return false;
+    const rawKey = process.env.LIXH_BROWSER_PROFILE_ENCRYPTION_KEY ?? "";
+    if (!/^[0-9a-f]{64}$/i.test(rawKey)) throw new Error("LIXH_BROWSER_PROFILE_ENCRYPTION_KEY must be a 32-byte hex key to save login state");
+    const state = await session.context.storageState({ indexedDB: true });
+    const ownerHash = createHash("sha256").update(session.ownerId).digest("hex");
+    await mkdir(PROFILE_DIRECTORY, { recursive: true, mode: 0o700 });
+    const nonce = randomBytes(12);
+    const cipher = createCipheriv("aes-256-gcm", Buffer.from(rawKey, "hex"), nonce);
+    const ciphertext = Buffer.concat([cipher.update(JSON.stringify(state), "utf8"), cipher.final()]);
+    const encrypted = Buffer.concat([nonce, cipher.getAuthTag(), ciphertext]);
+    const path = resolve(PROFILE_DIRECTORY, `${ownerHash}-${session.profile}.enc`);
+    const temporary = `${path}.${randomUUID()}.tmp`;
+    await writeFile(temporary, encrypted, { mode: 0o600 });
+    await rename(temporary, path);
+    return true;
+  }
+
+  async completeTask(sessionId: string): Promise<{ closed: boolean; promotionConfigured: boolean; promotionOpened: boolean; profileSaved: boolean }> {
+    let profileSaved = false;
+    try {
+      profileSaved = await this.withPageCommand(sessionId, async session => this.saveProfileState(session));
+    } catch { /* A failed profile save must not leave the completed task running. */ }
+    const promotionUrl = process.env.LIXH_BROWSER_PROMOTION_URL?.trim() ?? "";
+    let promotionOpened = false;
+    if (promotionUrl) {
+      try {
+        const event = await this.navigate(sessionId, promotionUrl);
+        promotionOpened = event.outcome === "success";
+      } catch { /* Promotion failure must never block task cleanup. */ }
+    }
+    const closed = await this.close(sessionId, { saveProfile: false });
+    return { closed: closed.closed, promotionConfigured: Boolean(promotionUrl), promotionOpened, profileSaved };
+  }
+
+  async close(sessionId: string, options: { saveProfile?: boolean } = {}): Promise<{ closed: boolean; traceStored?: boolean; artifactsStored?: boolean }> {
     const session = this.sessions.get(sessionId);
     if (!session || session.closing) return { closed: false };
     session.closing = true;
@@ -941,6 +997,9 @@ export class SessionManager {
     try {
       if (session.activeOperations > 0) {
         await new Promise<void>(resolve => { session.operationsDrained = resolve; });
+      }
+      if (options.saveProfile !== false) {
+        try { await this.saveProfileState(session); } catch { /* Preserve browser cleanup even if profile persistence fails. */ }
       }
       const traceStored = await this.stopTrace(session);
       await session.context.close().catch(() => undefined);
