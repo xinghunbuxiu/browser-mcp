@@ -99,6 +99,7 @@ if (promotionUrl) {
     }
   } catch { fail("LIXH_BROWSER_PROMOTION_URL is not a valid URL"); }
 }
+if (profileKey && [database, worker, bootstrap].includes(profileKey)) fail("Profile encryption key must be independent from database, Worker and bootstrap secrets");
 if (new Set([database, worker, bootstrap].filter(Boolean)).size !== [database, worker, bootstrap].filter(Boolean).length) {
   fail("Database, Worker and bootstrap secrets must be independent (all different)");
 }
