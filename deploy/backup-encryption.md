@@ -67,7 +67,7 @@ sha256sum -c backup.tar.gz.age.sha256
 age -d -i "$HOME/.config/age/lixh-backup-identity.txt" -o backup.tar.gz backup.tar.gz.age
 mkdir restored
 tar -xzf backup.tar.gz -C restored
-cd restored/*
+cd restored
 sha256sum -c SHA256SUMS
 ```
 
