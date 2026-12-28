@@ -116,6 +116,7 @@ for (const failure of ["pg_dump", "artifact", "age"]) {
     assert.notEqual(result.status, 0);
     assert.match(await readFile(f.log, "utf8"), /compose.*up -d/);
     assert.equal((await backupFiles(f.backupRoot)).some((name) => name.startsWith(".lixh-backup.")), false);
+    if (failure === "age") assert.equal((await backupFiles(f.backupRoot)).some((name) => name.endsWith(".tar.gz.age")), false);
   });
 }
 
@@ -126,4 +127,15 @@ test("remote upload failure returns nonzero but preserves the completed local en
   const files = await backupFiles(f.backupRoot);
   assert.equal(files.filter((name) => name.endsWith(".tar.gz.age")).length, 1);
   assert.equal(files.some((name) => name.startsWith(".lixh-backup.")), false);
+});
+
+test("remote upload copies ciphertext and checksum and verifies both streams", async (t) => {
+  const f = await fixture(t);
+  const remote = join(f.root, "remote");
+  const result = f.run("", remote);
+  assert.equal(result.status, 0, result.stderr);
+  const localFiles = await backupFiles(f.backupRoot);
+  const remoteFiles = await backupFiles(remote);
+  assert.equal(remoteFiles.length, 2);
+  assert.deepEqual([...remoteFiles].sort(), [...localFiles].sort());
 });
