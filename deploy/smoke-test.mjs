@@ -205,7 +205,8 @@ if (!toolNames.includes("lixh_browser_create_session") ||
     !toolNames.includes("lixh_browser_snapshot") ||
     !toolNames.includes("lixh_browser_diagnostics") ||
     !toolNames.includes("lixh_browser_perform_action") ||
-    !toolNames.includes("lixh_browser_screenshot")) {
+    !toolNames.includes("lixh_browser_screenshot") ||
+    !toolNames.includes("lixh_browser_complete_task")) {
   throw new Error("MCP tool catalog is missing required browser operations");
 }
 process.stdout.write("MCP initialize and browser tool discovery passed.\n");
