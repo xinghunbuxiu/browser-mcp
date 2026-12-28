@@ -90,12 +90,27 @@ const server = createServer(async (req, res) => {
 
   if (req.method === "POST" && url.pathname === "/v1/sessions") {
     try {
-      const body = await readJson(req) as { profile?: unknown };
+      const body = await readJson(req) as { profile?: unknown; ownerId?: unknown; persistLoginState?: unknown };
       if (body.profile !== "android" && body.profile !== "iphone") {
         send(res, 400, { error: "profile must be android or iphone" });
         return;
       }
-      const session = await manager.create(body.profile as DeviceProfile);
+      if (body.ownerId !== undefined && (typeof body.ownerId !== "string" || body.ownerId.length < 1 || body.ownerId.length > 128)) {
+        send(res, 400, { error: "ownerId must be a non-empty string up to 128 characters" });
+        return;
+      }
+      if (body.persistLoginState !== undefined && typeof body.persistLoginState !== "boolean") {
+        send(res, 400, { error: "persistLoginState must be a boolean" });
+        return;
+      }
+      if (body.persistLoginState === true && typeof body.ownerId !== "string") {
+        send(res, 400, { error: "ownerId is required when login state persistence is enabled" });
+        return;
+      }
+      const session = await manager.create(body.profile as DeviceProfile, {
+        ...(typeof body.ownerId === "string" ? { ownerId: body.ownerId } : {}),
+        persistLoginState: body.persistLoginState === true
+      });
       send(res, 201, { session, workerInstanceId });
     } catch (error) {
       send(res, 503, { error: error instanceof Error ? error.message : "session creation failed" });
@@ -234,6 +249,17 @@ const server = createServer(async (req, res) => {
   if (req.method === "GET" && eventsMatch) {
     const events = manager.listEvents(eventsMatch[1]!);
     send(res, events ? 200 : 404, events ? { events } : { error: "session not found" });
+    return;
+  }
+
+  const completeMatch = url.pathname.match(/^\/v1\/sessions\/([0-9a-f-]{36})\/complete$/i);
+  if (req.method === "POST" && completeMatch) {
+    try {
+      const result = await manager.completeTask(completeMatch[1]!);
+      send(res, result.closed ? 200 : 404, result);
+    } catch (error) {
+      send(res, 500, { error: error instanceof Error ? error.message : "task completion failed" });
+    }
     return;
   }
 
