@@ -40,6 +40,7 @@ test("opted-in browser login state is encrypted and restored into a fresh contex
   const second = new SessionManager(validator, undefined, artifactRoot);
   let firstSession;
   let secondSession;
+  let thirdSession;
   try {
     firstSession = await first.create("android", { ownerId: "owner-one", persistLoginState: true });
     assert.equal((await first.navigate(firstSession.sessionId, web.origin + "/set")).outcome, "success");
@@ -59,9 +60,18 @@ test("opted-in browser login state is encrypted and restored into a fresh contex
 
     await second.close(secondSession.sessionId);
     secondSession = undefined;
+
+    thirdSession = await second.create("android", { ownerId: "owner-two", persistLoginState: true });
+    assert.equal((await second.navigate(thirdSession.sessionId, web.origin + "/check")).outcome, "success");
+    const isolatedPage = second.sessions.get(thirdSession.sessionId).pages.values().next().value;
+    assert.doesNotMatch(await isolatedPage.evaluate(() => document.cookie), /lixh_profile_cookie/);
+    assert.equal(await isolatedPage.evaluate(() => localStorage.getItem("lixh-profile")), null);
+    await second.close(thirdSession.sessionId);
+    thirdSession = undefined;
   } finally {
     if (firstSession) await first.close(firstSession.sessionId).catch(() => undefined);
     if (secondSession) await second.close(secondSession.sessionId).catch(() => undefined);
+    if (thirdSession) await second.close(thirdSession.sessionId).catch(() => undefined);
     await first.shutdown();
     await second.shutdown();
     await new Promise(resolve => web.server.close(resolve));
