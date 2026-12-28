@@ -36,7 +36,7 @@ backup_dir="$backup_root/$timestamp"
 recipient="$(cat "$HOME/.config/age/lixh-backup-recipient.txt")"
 encrypted="$backup_root/$timestamp.tar.gz.age"
 
-tar -C "$backup_root" -czf - "$timestamp" | age -r "$recipient" -o "$encrypted"
+tar -C "$backup_dir" -czf - . | age -r "$recipient" -o "$encrypted"
 chmod 600 "$encrypted"
 sha256sum "$encrypted" > "$encrypted.sha256"
 ```
