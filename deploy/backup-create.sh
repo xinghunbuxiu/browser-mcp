@@ -79,7 +79,7 @@ sha256sum "$encrypted" > "$encrypted.sha256"
 chmod 600 "$encrypted.sha256"
 
 # Verify that the produced ciphertext can be decrypted and contains a readable archive.
-age -d -i "${LIXH_BACKUP_AGE_IDENTITY_FILE:?Set LIXH_BACKUP_AGE_IDENTITY_FILE to a recovery identity available on this host only for this verification step}" "$encrypted" | tar -tzf - >/dev/null
+# The production host deliberately has no decryption identity. Decryption is verified on a separate recovery host.
 
 if [ -n "$rclone_destination" ]; then
   command -v rclone >/dev/null 2>&1 || { echo "LIXH_BACKUP_RCLONE_DEST is set but rclone is missing" >&2; exit 1; }
@@ -97,4 +97,4 @@ fi
 rm -rf "$work_dir"
 printf 'Encrypted backup created: %s\n' "$encrypted"
 printf 'Ciphertext checksum: %s\n' "$encrypted.sha256"
-printf 'Reminder: keep the age identity off this production host; verify key escrow separately.\n'
+printf 'Reminder: verify decryption and key escrow from a separate recovery host; the private identity must not be installed here.\n'
