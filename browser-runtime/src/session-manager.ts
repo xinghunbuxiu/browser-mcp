@@ -947,6 +947,7 @@ export class SessionManager {
     try { encrypted = await readFile(path); } catch (error) { if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined; throw error; }
     if (encrypted.length < 29) throw new Error("saved browser profile is invalid");
     const decipher = createDecipheriv("aes-256-gcm", Buffer.from(rawKey, "hex"), encrypted.subarray(0, 12));
+    decipher.setAAD(Buffer.from(`${ownerId}:${profile}`));
     decipher.setAuthTag(encrypted.subarray(12, 28));
     const plaintext = Buffer.concat([decipher.update(encrypted.subarray(28)), decipher.final()]);
     return JSON.parse(plaintext.toString("utf8")) as Awaited<ReturnType<BrowserContext["storageState"]>>;
@@ -964,6 +965,7 @@ export class SessionManager {
     await mkdir(profileDirectory, { recursive: true, mode: 0o700 });
     const nonce = randomBytes(12);
     const cipher = createCipheriv("aes-256-gcm", Buffer.from(rawKey, "hex"), nonce);
+    cipher.setAAD(Buffer.from(`${session.ownerId}:${session.profile}`));
     const ciphertext = Buffer.concat([cipher.update(JSON.stringify(state), "utf8"), cipher.final()]);
     const encrypted = Buffer.concat([nonce, cipher.getAuthTag(), ciphertext]);
     const path = resolve(profileDirectory, `${ownerHash}-${session.profile}.enc`);
