@@ -25,27 +25,27 @@ async function fixture(t, failures = {}) {
   const docker = `#!/usr/bin/env bash
 set -e
 printf '%s\\n' "$*" >> "${log}"
-if [ "${1:-}" = "compose" ]; then
+if [ "\${1:-}" = "compose" ]; then
   shift 5
-  command="${1:-}"; shift || true
+  command="\${1:-}"; shift || true
   case "$command" in
     stop) exit 0 ;;
     exec)
-      if [ "${MOCK_FAIL:-}" = "pg_dump" ]; then exit 31; fi
+      if [ "\${MOCK_FAIL:-}" = "pg_dump" ]; then exit 31; fi
       printf 'mock-postgres-dump'
       ;;
     ps) echo runtime-container ;;
     up) exit 0 ;;
     *) exit 32 ;;
   esac
-elif [ "${1:-}" = "inspect" ]; then
+elif [ "\${1:-}" = "inspect" ]; then
   echo test-compose-project
-elif [ "${1:-}" = "volume" ]; then
+elif [ "\${1:-}" = "volume" ]; then
   echo test-artifact-volume
-elif [ "${1:-}" = "run" ]; then
-  if [ "${MOCK_FAIL:-}" = "artifact" ]; then exit 33; fi
+elif [ "\${1:-}" = "run" ]; then
+  if [ "\${MOCK_FAIL:-}" = "artifact" ]; then exit 33; fi
   for arg in "$@"; do
-    case "$arg" in /backup:*) dest="${arg%%:*}" ;; esac
+    case "$arg" in /backup:*) dest="\${arg%%:*}" ;; esac
   done
   mkdir -p "$dest"
   printf 'mock-artifacts' > "$dest/artifacts.tar.gz"
@@ -55,7 +55,7 @@ fi
 `;
   const age = `#!/usr/bin/env bash
 set -e
-if [ "${MOCK_FAIL:-}" = "age" ]; then exit 41; fi
+if [ "\${MOCK_FAIL:-}" = "age" ]; then exit 41; fi
 while [ "$#" -gt 0 ]; do
   if [ "$1" = "-o" ]; then output="$2"; shift 2; else shift; fi
 done
@@ -63,7 +63,7 @@ cat > "$output"
 `;
   const rclone = `#!/usr/bin/env bash
 set -e
-if [ "${MOCK_FAIL:-}" = "rclone" ]; then exit 51; fi
+if [ "\${MOCK_FAIL:-}" = "rclone" ]; then exit 51; fi
 case "$1" in
   copyto) mkdir -p "$(dirname "$3")"; cp "$2" "$3" ;;
   cat) cat "$2" ;;
