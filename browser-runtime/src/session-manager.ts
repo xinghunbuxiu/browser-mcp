@@ -956,7 +956,9 @@ export class SessionManager {
     if (!session.persistLoginState || !session.ownerId) return false;
     const rawKey = process.env.LIXH_BROWSER_PROFILE_ENCRYPTION_KEY ?? "";
     if (!/^[0-9a-f]{64}$/i.test(rawKey)) throw new Error("LIXH_BROWSER_PROFILE_ENCRYPTION_KEY must be a 32-byte hex key to save login state");
-    const state = await session.context.storageState({ indexedDB: true });
+    let state: Awaited<ReturnType<BrowserContext["storageState"]>>;
+    try { state = await session.context.storageState({ indexedDB: true }); }
+    catch { state = await session.context.storageState(); }
     const ownerHash = createHash("sha256").update(session.ownerId).digest("hex");
     const profileDirectory = resolve(this.artifactRoot, "profiles");
     await mkdir(profileDirectory, { recursive: true, mode: 0o700 });
