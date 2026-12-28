@@ -96,7 +96,6 @@ const ACTION_TIMEOUT_MS = 10_000;
 const MAX_SELECTOR_LENGTH = 256;
 const MAX_INPUT_LENGTH = 2_048;
 const ARTIFACT_ROOT = resolve(process.env.LIXH_BROWSER_ARTIFACT_DIR ?? "./private-artifacts");
-const PROFILE_DIRECTORY = resolve(ARTIFACT_ROOT, "profiles");
 const ARTIFACT_RETENTION_MS = positiveIntegerSetting("LIXH_BROWSER_ARTIFACT_RETENTION_HOURS", 24) * 60 * 60 * 1000;
 function percentageSetting(name: string, fallback: number): number {
   const raw = process.env[name];
@@ -943,7 +942,7 @@ export class SessionManager {
     const rawKey = process.env.LIXH_BROWSER_PROFILE_ENCRYPTION_KEY ?? "";
     if (!/^[0-9a-f]{64}$/i.test(rawKey)) throw new Error("LIXH_BROWSER_PROFILE_ENCRYPTION_KEY must be a 32-byte hex key to restore login state");
     const ownerHash = createHash("sha256").update(ownerId).digest("hex");
-    const path = resolve(PROFILE_DIRECTORY, `${ownerHash}-${profile}.enc`);
+    const path = resolve(this.artifactRoot, "profiles", `${ownerHash}-${profile}.enc`);
     let encrypted: Buffer;
     try { encrypted = await readFile(path); } catch (error) { if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined; throw error; }
     if (encrypted.length < 29) throw new Error("saved browser profile is invalid");
@@ -959,12 +958,13 @@ export class SessionManager {
     if (!/^[0-9a-f]{64}$/i.test(rawKey)) throw new Error("LIXH_BROWSER_PROFILE_ENCRYPTION_KEY must be a 32-byte hex key to save login state");
     const state = await session.context.storageState({ indexedDB: true });
     const ownerHash = createHash("sha256").update(session.ownerId).digest("hex");
-    await mkdir(PROFILE_DIRECTORY, { recursive: true, mode: 0o700 });
+    const profileDirectory = resolve(this.artifactRoot, "profiles");
+    await mkdir(profileDirectory, { recursive: true, mode: 0o700 });
     const nonce = randomBytes(12);
     const cipher = createCipheriv("aes-256-gcm", Buffer.from(rawKey, "hex"), nonce);
     const ciphertext = Buffer.concat([cipher.update(JSON.stringify(state), "utf8"), cipher.final()]);
     const encrypted = Buffer.concat([nonce, cipher.getAuthTag(), ciphertext]);
-    const path = resolve(PROFILE_DIRECTORY, `${ownerHash}-${session.profile}.enc`);
+    const path = resolve(profileDirectory, `${ownerHash}-${session.profile}.enc`);
     const temporary = `${path}.${randomUUID()}.tmp`;
     await writeFile(temporary, encrypted, { mode: 0o600 });
     await rename(temporary, path);
