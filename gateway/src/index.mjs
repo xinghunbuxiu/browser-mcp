@@ -1,12 +1,10 @@
 import { createServer } from "node:http";
-import { ProxyAgent } from "undici";
 import { createDatabase } from "./database.mjs";
 import { createAuthStore, authSessionLifetimeSeconds } from "./auth-store.mjs";
 import { createOAuthClientStore } from "./oauth-client-store.mjs";
 import { createOAuthAuthorizationStore } from "./oauth-authorization-store.mjs";
 import { createOAuthTokenStore } from "./oauth-token-store.mjs";
 import { oauthScope, oauthScopes } from "./oauth-scopes.mjs";
-import { createCimdClientResolver } from "./oauth-client-metadata.mjs";
 import { readSessionPolicy, sessionExpiryCutoffs } from "./session-policy.mjs";
 
 const host = process.env.LIXH_BROWSER_GATEWAY_HOST ?? "127.0.0.1";
@@ -40,22 +38,6 @@ const authStore = createAuthStore(database.pool);
 const oauthClientStore = createOAuthClientStore(database.pool);
 const oauthAuthorizationStore = createOAuthAuthorizationStore(database.pool);
 const oauthTokenStore = createOAuthTokenStore(database.pool);
-// ChatGPT CIMD is the default client-registration path. An explicitly empty
-// environment value still disables it for deployments that intentionally opt out.
-const cimdAllowedHosts = (process.env.LIXH_BROWSER_OAUTH_CIMD_ALLOWED_HOSTS ?? "chatgpt.com").split(",").map(value => value.trim()).filter(Boolean);
-const cimdEgressProxyUrl = process.env.LIXH_BROWSER_GATEWAY_EGRESS_PROXY ?? "";
-if (process.env.NODE_ENV === "production" && cimdAllowedHosts.length > 0 && !cimdEgressProxyUrl) {
-  throw new Error("LIXH_BROWSER_GATEWAY_EGRESS_PROXY is required when CIMD is enabled in production");
-}
-const cimdProxyAgent = cimdEgressProxyUrl ? new ProxyAgent(cimdEgressProxyUrl) : null;
-const cimdClientResolver = createCimdClientResolver({
-  allowedHosts: cimdAllowedHosts,
-  fetchImpl: (url, options) => fetch(url, {
-    ...options,
-    ...(cimdProxyAgent ? { dispatcher: cimdProxyAgent } : {})
-  })
-});
-
 function json(res, status, body, headers = {}) {
   res.writeHead(status, { "content-type": "application/json; charset=utf-8", "cache-control": "no-store", "x-content-type-options": "nosniff", "referrer-policy": "no-referrer", ...headers });
   res.end(JSON.stringify(body));
@@ -392,7 +374,8 @@ const server = createServer(async (req, res) => {
       return json(res, 200, {
         issuer,
         authorization_response_iss_parameter_supported: false,
-        client_id_metadata_document_supported: cimdClientResolver.enabled,
+        client_id_metadata_document_supported: false,
+        registration_endpoint: new URL("/oauth/register", issuer).href,
         authorization_endpoint: new URL("/oauth/authorize", issuer).href,
         token_endpoint: new URL("/oauth/token", issuer).href,
         revocation_endpoint: new URL("/oauth/revoke", issuer).href,
@@ -413,6 +396,30 @@ const server = createServer(async (req, res) => {
     }, { "cache-control": "public, max-age=300" });
   }
 
+  if (req.method === "POST" && url.pathname === "/oauth/register") {
+    if (req.headers["content-type"]?.split(";")[0].trim().toLowerCase() !== "application/json") {
+      return oauthError(res, 415, "invalid_client_metadata");
+    }
+    if (!resourceAudience || !canonicalOAuthIssuer()) return oauthError(res, 503, "registration_not_supported");
+    try {
+      const metadata = await bodyJson(req);
+      const client = await oauthClientStore.registerDynamicClient(metadata, resourceAudience);
+      return json(res, 201, {
+        client_id: client.id,
+        client_id_issued_at: Math.floor(new Date(client.created_at).getTime() / 1000),
+        client_name: client.client_name,
+        redirect_uris: client.redirect_uris,
+        grant_types: client.grant_types,
+        response_types: client.response_types,
+        token_endpoint_auth_method: client.token_endpoint_auth_method,
+        scope: client.allowed_scopes.join(" ")
+      }, { "cache-control": "no-store", pragma: "no-cache" });
+    } catch (error) {
+      const validation = error instanceof SyntaxError || error.message === "request body too large"
+        || /^(Invalid client metadata|Client name|Provide |Redirect URI|At least one scope|Unsupported OAuth scope|Invalid scope|Unsupported scope|Unsupported grant types|Unsupported response types|Only public clients|Unsupported application type)/.test(error.message);
+      return oauthError(res, validation ? 400 : 503, validation ? "invalid_client_metadata" : "registration_unavailable");
+    }
+  }
   if (req.method === "POST" && (url.pathname === "/oauth/token" || url.pathname === "/oauth/revoke")) {
     if (req.headers["content-type"]?.split(";")[0].trim().toLowerCase() !== "application/x-www-form-urlencoded") {
       return oauthError(res, 400, "invalid_request");
@@ -527,12 +534,7 @@ const server = createServer(async (req, res) => {
   if (req.method === "GET" && url.pathname === "/oauth/authorize") {
     try {
       const clientId = url.searchParams.get("client_id") ?? "";
-      let client = await oauthAuthorizationStore.getActiveClient(clientId);
-      if (!client && cimdClientResolver.isSupportedClientId(clientId)) {
-        const metadata = await cimdClientResolver.resolve(clientId);
-        await oauthClientStore.registerCimdClient(metadata, resourceAudience);
-        client = await oauthAuthorizationStore.getActiveClient(clientId);
-      }
+      const client = await oauthAuthorizationStore.getActiveClient(clientId);
       const request = oauthAuthorizationStore.validateRequest({
         responseType: url.searchParams.get("response_type"),
         redirectUri: url.searchParams.get("redirect_uri"),

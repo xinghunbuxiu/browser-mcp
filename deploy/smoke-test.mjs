@@ -102,10 +102,29 @@ const sessionCookie = setCookie.map(value => value.split(";")[0]).find(value => 
 if (!sessionCookie) throw new Error("Gateway did not issue the Console session cookie");
 process.stdout.write("Gateway login passed.\n");
 
+const discovery = await jsonRequest("/.well-known/oauth-authorization-server", "GET", null);
+if (discovery.data.client_id_metadata_document_supported !== false ||
+    discovery.data.registration_endpoint !== "https://browser.test/oauth/register") {
+  throw new Error("OAuth discovery did not advertise DCR-only client registration");
+}
+const redirectUri = "https://chatgpt.com/connector_platform_oauth_redirect";
+const registration = await jsonRequest("/oauth/register", "POST", null, {
+  client_name: "ChatGPT",
+  application_type: "web",
+  redirect_uris: [redirectUri],
+  grant_types: ["authorization_code", "refresh_token"],
+  response_types: ["code"],
+  token_endpoint_auth_method: "none",
+  scope: "offline_access browser.sessions.read browser.sessions.create browser.sessions.control browser.sessions.close"
+});
+const clientId = registration.data.client_id;
+if (typeof clientId !== "string" || !clientId.startsWith("lixh_") || registration.data.client_secret !== undefined) {
+  throw new Error("DCR did not issue a persistent public client identifier");
+}
 const oauthQuery = new URLSearchParams({
   response_type: "code",
-  client_id: "https://chatgpt.com/oauth/client.json",
-  redirect_uri: "https://chatgpt.com/connector_platform_oauth_redirect",
+  client_id: clientId,
+  redirect_uri: redirectUri,
   state: "lixh-compose-smoke-state-2026",
   code_challenge: createHash("sha256").update("A".repeat(43)).digest("base64url"),
   code_challenge_method: "S256",
@@ -117,9 +136,9 @@ const authorizationHtml = authorization.body.toString("utf8");
 if (authorization.status !== 200 ||
     !authorizationHtml.includes("Authorize application") ||
     !authorizationHtml.includes("ChatGPT")) {
-  throw new Error(`ChatGPT OAuth metadata resolution failed: ${authorization.status} ${authorizationHtml.slice(0, 300)}`);
+  throw new Error(`DCR OAuth consent page failed: ${authorization.status} ${authorizationHtml.slice(0, 300)}`);
 }
-process.stdout.write("ChatGPT OAuth Client Metadata retrieval and consent page passed.\n");
+process.stdout.write("OAuth DCR registration and consent page passed without ChatGPT-domain access.\n");
 
 const requestIdMatch = authorizationHtml.match(/name="request_id" value="([^"]+)"/);
 if (!requestIdMatch) throw new Error("OAuth consent request did not contain a request identifier");
@@ -138,8 +157,8 @@ if (!authorizationCode || callback.searchParams.get("state") !== "lixh-compose-s
 const tokenResponse = await httpFormCall("/oauth/token", new URLSearchParams({
   grant_type: "authorization_code",
   code: authorizationCode,
-  redirect_uri: "https://chatgpt.com/connector_platform_oauth_redirect",
-  client_id: "https://chatgpt.com/oauth/client.json",
+  redirect_uri: redirectUri,
+  client_id: clientId,
   code_verifier: "A".repeat(43),
   resource: process.env.LIXH_BROWSER_RESOURCE_AUDIENCE
 }));
@@ -149,7 +168,8 @@ if (tokenResponse.status !== 200 || tokenData.token_type !== "Bearer" ||
     typeof tokenData.access_token !== "string" || typeof tokenData.refresh_token !== "string") {
   throw new Error(`OAuth authorization-code exchange failed: ${tokenResponse.status} ${tokenResponse.body.toString("utf8").slice(0, 300)}`);
 }
-process.stdout.write("ChatGPT OAuth consent, authorization code and token exchange passed.\n");
+process.stdout.write("OAuth DCR consent, authorization code and token exchange passed.\n");
+
 
 function parseMcpPayload(response) {
   const text = response.body.toString("utf8");

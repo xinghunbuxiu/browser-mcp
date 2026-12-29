@@ -108,7 +108,7 @@ This does not configure the host HTTPS reverse proxy or deploy the stack to a se
 
 ## Current validation
 
-The GitHub Actions workflow validates MCP unit/protocol tests, Browser Runtime Chromium/WebKit tests, Gateway OAuth/database integration tests, Console type-check/build, and a full Docker Compose end-to-end run. The Compose run exercises ChatGPT CIMD retrieval, OAuth code exchange, MCP tool calls, browser HTTPS navigation through the egress proxy and screenshot delivery.
+The GitHub Actions workflow validates MCP unit/protocol tests, Browser Runtime Chromium/WebKit tests, Gateway OAuth/database integration tests, Console type-check/build, and a full Docker Compose end-to-end run. The Compose run exercises OAuth Dynamic Client Registration, authorization-code exchange, MCP tool calls, browser HTTPS navigation through the egress proxy and screenshot delivery.
 
 Passing CI verifies the isolated test environment only. It does not replace production DNS/TLS configuration, operational monitoring, security review or deployment validation.
 

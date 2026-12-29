@@ -88,62 +88,42 @@ export function createOAuthClientStore(pool) {
       }
     },
 
-    async registerCimdClient(metadata, resourceAudience) {
-      if (typeof metadata?.clientId !== "string" || metadata.clientId.length > 2048) {
-        throw new Error("Invalid CIMD client identifier");
+    async registerDynamicClient(metadata, resourceAudience) {
+      if (!metadata || typeof metadata !== "object" || Array.isArray(metadata)) throw new Error("Invalid client metadata");
+      const grantTypes = metadata.grant_types ?? ["authorization_code"];
+      const responseTypes = metadata.response_types ?? ["code"];
+      if (!Array.isArray(grantTypes) || grantTypes.length === 0 || grantTypes.length > 2
+          || grantTypes.some(value => !["authorization_code", "refresh_token"].includes(value))
+          || !grantTypes.includes("authorization_code") || new Set(grantTypes).size !== grantTypes.length) {
+        throw new Error("Unsupported grant types");
       }
-      const value = normalizeInput({
-        clientName: metadata.clientName,
-        clientType: "public",
-        redirectUris: metadata.redirectUris,
-        allowedScopes: oauthScopes,
-        allowedResources: [resourceAudience]
-      });
-      const client = await pool.connect();
+      if (!Array.isArray(responseTypes) || responseTypes.length !== 1 || responseTypes[0] !== "code") throw new Error("Unsupported response types");
+      if (metadata.token_endpoint_auth_method !== "none") throw new Error("Only public clients using token_endpoint_auth_method none are supported");
+      if (metadata.application_type !== undefined && !["native", "web"].includes(metadata.application_type)) throw new Error("Unsupported application type");
+      const requestedScopes = metadata.scope === undefined ? [...oauthScopes]
+        : typeof metadata.scope === "string" ? [...new Set(metadata.scope.split(" ").filter(Boolean))] : null;
+      if (!requestedScopes || requestedScopes.length === 0 || requestedScopes.some(scope => !isSupportedOAuthScope(scope))) throw new Error("Unsupported scope");
+      const value = normalizeInput({ clientName: metadata.client_name ?? "MCP Client", clientType: "public", redirectUris: metadata.redirect_uris, allowedScopes: requestedScopes, allowedResources: [resourceAudience] });
+      const id = "lixh_" + randomBytes(18).toString("base64url");
+      const connection = await pool.connect();
       try {
-        await client.query("BEGIN");
-        const inserted = await client.query(
+        await connection.query("BEGIN");
+        const inserted = await connection.query(
           `INSERT INTO oauth_clients
-            (id, client_name, client_type, redirect_uris, grant_types, response_types,
-             token_endpoint_auth_method, allowed_scopes, allowed_resources, client_secret_hash)
-           VALUES ($1, $2, 'public', $3::jsonb, ARRAY['authorization_code','refresh_token'],
-             ARRAY['code'], 'none', $4, $5, NULL)
-           ON CONFLICT (id) DO NOTHING
-           RETURNING id, client_name, client_type, redirect_uris, allowed_scopes,
-             allowed_resources, token_endpoint_auth_method, status, created_at`,
-          [metadata.clientId, value.name, JSON.stringify(value.redirectUris), value.allowedScopes, value.allowedResources]
+            (id, client_name, client_type, redirect_uris, grant_types, response_types, token_endpoint_auth_method, allowed_scopes, allowed_resources, client_secret_hash)
+           VALUES ($1, $2, 'public', $3::jsonb, $4, $5, 'none', $6, $7, NULL)
+           RETURNING id, client_name, client_type, redirect_uris, grant_types, response_types, token_endpoint_auth_method, allowed_scopes, allowed_resources, status, created_at`,
+          [id, value.name, JSON.stringify(value.redirectUris), grantTypes, responseTypes, value.allowedScopes, value.allowedResources]
         );
-        let record = inserted.rows[0];
-        if (!record) {
-          const existing = await client.query(
-            `SELECT id, client_name, client_type, redirect_uris, allowed_scopes,
-                    allowed_resources, token_endpoint_auth_method, status, created_at
-             FROM oauth_clients WHERE id = $1 FOR UPDATE`,
-            [metadata.clientId]
-          );
-          record = existing.rows[0];
-          const same = record && record.status === "active" && record.client_type === "public"
-            && record.token_endpoint_auth_method === "none" && record.client_name === value.name
-            && JSON.stringify(record.redirect_uris) === JSON.stringify(value.redirectUris)
-            && JSON.stringify(record.allowed_scopes) === JSON.stringify(value.allowedScopes)
-            && JSON.stringify(record.allowed_resources) === JSON.stringify(value.allowedResources);
-          if (!same) throw new Error("CIMD client conflicts with an existing OAuth Client");
-        } else {
-          await client.query(
-            "INSERT INTO security_audit_events (client_id, event_type, subject_type, subject_id, outcome, metadata) VALUES ($1, 'oauth.client.cimd_registered', 'oauth_client', $1, 'success', $2::jsonb)",
-            [metadata.clientId, JSON.stringify({ registration_method: "cimd", metadata_document_uri: metadata.clientId })]
-          );
-        }
-        await client.query("COMMIT");
-        return record;
-      } catch (error) {
-        await client.query("ROLLBACK");
-        throw error;
-      } finally {
-        client.release();
-      }
+        await connection.query(
+          "INSERT INTO security_audit_events (client_id, event_type, subject_type, subject_id, outcome, metadata) VALUES ($1, 'oauth.client.dcr_registered', 'oauth_client', $1, 'success', $2::jsonb)",
+          [id, JSON.stringify({ registration_method: "dcr", application_type: metadata.application_type ?? "web" })]
+        );
+        await connection.query("COMMIT");
+        return inserted.rows[0];
+      } catch (error) { await connection.query("ROLLBACK"); throw error; }
+      finally { connection.release(); }
     },
-
     async setStatus(clientId, status, actorUserId) {
       if (!["active", "disabled"].includes(status)) throw new Error("Invalid OAuth client status");
       const client = await pool.connect();
