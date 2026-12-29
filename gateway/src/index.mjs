@@ -183,7 +183,10 @@ function authorizationPage(res, client, request, requestId) {
     "cache-control": "no-store",
     "content-security-policy": "default-src 'none'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'",
     "x-content-type-options": "nosniff",
-    "referrer-policy": "no-referrer"
+    // Browsers send `Origin: null` on form POSTs when the page's referrer
+    // policy is `no-referrer`, which breaks the same-origin consent check.
+    // `strict-origin` still avoids leaking the authorization URL/query.
+    "referrer-policy": "strict-origin"
   });
   res.end(body);
 }

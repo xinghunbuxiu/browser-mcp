@@ -265,6 +265,8 @@ test("gateway authenticates users, proxies owned sessions and protects Worker to
   const authorizationPage = await fetch(base + "/oauth/authorize?" + oauthParams, { headers: { cookie } });
   assert.equal(authorizationPage.status, 200);
   assert.match(authorizationPage.headers.get("content-security-policy"), /default-src 'none'/);
+  assert.equal(authorizationPage.headers.get("referrer-policy"), "strict-origin",
+    "the consent form page must not use no-referrer, which makes browsers submit Origin: null");
   const authorizationHtml = await authorizationPage.text();
   assert.match(authorizationHtml, /Approve/);
   const pendingRequestId = authorizationHtml.match(/name="request_id" value="([^"]+)"/)?.[1];
