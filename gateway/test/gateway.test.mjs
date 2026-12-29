@@ -169,6 +169,19 @@ test("gateway authenticates users, proxies owned sessions and protects Worker to
     request.end(JSON.stringify({ password: "admin-password-strong" }));
   });
   assert.equal(hostileHostLogin.statusCode, 403, "the reverse proxy must preserve the configured public Host");
+  const strippedPortHostLogin = await new Promise((resolve, reject) => {
+    const request = httpRequest({
+      hostname: "127.0.0.1", port: gatewayPort, path: "/api/auth/login", method: "POST",
+      headers: { host: "127.0.0.1", origin, "content-type": "application/json" }
+    }, response => {
+      response.resume();
+      response.on("end", () => resolve(response));
+    });
+    request.on("error", reject);
+    request.end(JSON.stringify({ password: "wrong" }));
+  });
+  assert.equal(strippedPortHostLogin.statusCode, 401,
+    "a proxy-stripped non-default Host port must not cause a false origin rejection when Origin and hostname match");
   const unauth = await fetch(base + "/api/lixh-browser/sessions");
   assert.equal(unauth.status, 401);
   const badLogin = await fetch(base + "/api/auth/login", { method: "POST", headers: { origin, "content-type": "application/json" }, body: JSON.stringify({ password: "wrong" }) });

@@ -137,8 +137,19 @@ function sameOrigin(req) {
   try {
     const parsedOrigin = new URL(origin);
     const configured = new URL(consoleOrigin);
-    return parsedOrigin.origin === consoleOrigin
-      && requestHost.toLowerCase() === configured.host.toLowerCase();
+    let hostMatches = requestHost.toLowerCase() === configured.host.toLowerCase();
+    // Some reverse proxies forward `$host`, which strips an explicitly
+    // configured non-default port. Permit that one normalization only when
+    // the hostname still matches exactly and the browser Origin carries the
+    // full configured origin. Never accept a different hostname.
+    if (!hostMatches && configured.port) {
+      try {
+        const forwardedHost = new URL(`http://${requestHost}`);
+        hostMatches = forwardedHost.hostname.toLowerCase() === configured.hostname.toLowerCase()
+          && forwardedHost.port === "";
+      } catch { hostMatches = false; }
+    }
+    return parsedOrigin.origin === consoleOrigin && hostMatches;
   } catch { return false; }
 }
 function basicClientCredentials(req) {
