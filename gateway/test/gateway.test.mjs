@@ -265,6 +265,8 @@ test("gateway authenticates users, proxies owned sessions and protects Worker to
   const authorizationPage = await fetch(base + "/oauth/authorize?" + oauthParams, { headers: { cookie } });
   assert.equal(authorizationPage.status, 200);
   assert.match(authorizationPage.headers.get("content-security-policy"), /default-src 'none'/);
+  assert.match(authorizationPage.headers.get("content-security-policy"), /form-action 'self' https:\/\/client\.example/,
+    "the consent page CSP must allow the validated callback origin after form submission");
   assert.equal(authorizationPage.headers.get("referrer-policy"), "strict-origin",
     "the consent form page must not use no-referrer, which makes browsers submit Origin: null");
   const authorizationHtml = await authorizationPage.text();

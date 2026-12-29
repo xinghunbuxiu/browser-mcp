@@ -178,10 +178,14 @@ function authorizationPage(res, client, request, requestId) {
   const hidden = `<input type="hidden" name="request_id" value="${escapeHtml(requestId)}">`;
   const scopes = request.scopes.map(scope => `<li>${escapeHtml(scope)}</li>`).join("");
   const body = `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Authorize ${escapeHtml(client.client_name)}</title><h1>Authorize application</h1><p><strong>${escapeHtml(client.client_name)}</strong> requests access to Lixh Browser.</p><p>Resource: ${escapeHtml(request.resource)}</p><p>Requested permissions:</p><ul>${scopes}</ul><form method="post" action="/oauth/authorize/consent">${hidden}<button type="submit" name="decision" value="approve">Approve</button> <button type="submit" name="decision" value="deny">Deny</button></form></html>`;
+  // Browsers enforce form-action on the server's 302 redirect to the client
+  // callback. Allow only the already validated redirect origin in addition to
+  // this origin's consent endpoint.
+  const callbackOrigin = new URL(request.redirectUri).origin;
   res.writeHead(200, {
     "content-type": "text/html; charset=utf-8",
     "cache-control": "no-store",
-    "content-security-policy": "default-src 'none'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'",
+    "content-security-policy": `default-src 'none'; form-action 'self' ${callbackOrigin}; base-uri 'none'; frame-ancestors 'none'`,
     "x-content-type-options": "nosniff",
     // Browsers send `Origin: null` on form POSTs when the page's referrer
     // policy is `no-referrer`, which breaks the same-origin consent check.
