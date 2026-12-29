@@ -138,7 +138,7 @@ if (authorization.status !== 200 ||
     !authorizationHtml.includes("ChatGPT")) {
   throw new Error(`DCR OAuth consent page failed: ${authorization.status} ${authorizationHtml.slice(0, 300)}`);
 }
-process.stdout.write("OAuth DCR registration and consent page passed without ChatGPT-domain access.\\n");
+process.stdout.write("OAuth DCR registration and consent page passed without ChatGPT-domain access.\n");
 
 const requestIdMatch = authorizationHtml.match(/name="request_id" value="([^"]+)"/);
 if (!requestIdMatch) throw new Error("OAuth consent request did not contain a request identifier");
@@ -168,7 +168,7 @@ if (tokenResponse.status !== 200 || tokenData.token_type !== "Bearer" ||
     typeof tokenData.access_token !== "string" || typeof tokenData.refresh_token !== "string") {
   throw new Error(`OAuth authorization-code exchange failed: ${tokenResponse.status} ${tokenResponse.body.toString("utf8").slice(0, 300)}`);
 }
-process.stdout.write("OAuth DCR consent, authorization code and token exchange passed.\\n");
+process.stdout.write("OAuth DCR consent, authorization code and token exchange passed.\n");
 
 
 function parseMcpPayload(response) {
