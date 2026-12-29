@@ -60,7 +60,8 @@ server {
 
         # Preserve the canonical public Host. Overwrite, do not append or
         # trust, the scheme header supplied by an external client.
-        proxy_set_header Host $host;
+        # Preserve an explicitly configured external port as well as the hostname.
+        proxy_set_header Host $http_host;
         proxy_set_header X-Forwarded-Proto https;
         proxy_set_header X-Forwarded-Host $host;
         proxy_set_header X-Real-IP $remote_addr;
