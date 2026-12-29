@@ -14,7 +14,7 @@ function fakePool() {
           if (sql.includes("ON CONFLICT (id) DO NOTHING")) {
             return { rows: [{ id: values[0], client_name: values[1], client_type: "public", redirect_uris: JSON.parse(values[2]), allowed_scopes: values[3], allowed_resources: values[4], token_endpoint_auth_method: "none", status: "active" }], rowCount: 1 };
           }
-          if (sql.includes("grant_types, response_types")) {
+          if (sql.includes("VALUES ($1, $2, 'public', $3::jsonb") && sql.includes("grant_types, response_types")) {
             return { rows: [{
               id: values[0], client_name: values[1], client_type: "public",
               redirect_uris: JSON.parse(values[2]), grant_types: values[3],
