@@ -15,7 +15,7 @@ Node.js 22 same-origin BFF, OAuth 2.1 Authorization Server core and browser Reso
 - `LIXH_BROWSER_BOOTSTRAP_PASSWORD`: initial administrator password (12-1024 characters), required only while the database has no users. Remove it after the first successful startup.
 - `LIXH_BROWSER_RESOURCE_AUDIENCE`: exact canonical HTTPS resource URI used by OAuth Clients. Required to authorize OAuth Bearer Tokens on `/api/lixh-browser/*`; it must exactly match the Client's registered/requested `resource` value.
 - `LIXH_BROWSER_OAUTH_ISSUER`: public HTTPS origin for OAuth discovery and authorization endpoints. HTTP is accepted only for loopback development. Must not include a path, query or fragment.
-- `LIXH_BROWSER_OAUTH_CIMD_ALLOWED_HOSTS`: comma-separated exact HTTPS host allowlist for OAuth Client ID Metadata Document fetches. Defaults to `chatgpt.com`; set an explicit empty value to disable CIMD.
+- OAuth Client Registration uses the standard Dynamic Client Registration endpoint at `/oauth/register`. The Gateway creates persistent public clients and does not fetch metadata from ChatGPT domains.
 
 ## Startup
 
@@ -62,7 +62,7 @@ The first Gateway startup against an empty database creates the administrator wi
 
 ## Explicit limitations
 
-- OAuth discovery metadata and Gateway Bearer Resource Server enforcement are implemented.
+- OAuth discovery, Dynamic Client Registration (`/oauth/register`), PKCE authorization-code exchange, refresh-token rotation and Gateway Bearer Resource Server enforcement are implemented. CIMD is explicitly disabled so the Gateway never needs outbound access to ChatGPT domains.
 - The independent `lixh-browser-mcp-server` adapter is implemented as a separate Compose service. Official SDK protocol tests and a cross-service Gateway-to-MCP OAuth integration test pass; real ChatGPT onboarding against a deployed HTTPS endpoint remains outstanding.
 - Backup/restore verification, MFA, password reset, full user-management UI and durable login-rate-limit state remain future work.
 - Worker browser processes are in-memory. A Worker restart terminates browser sessions; the Gateway reconciles stale ownership when it next lists sessions.
