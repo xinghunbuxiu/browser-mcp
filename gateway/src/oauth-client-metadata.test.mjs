@@ -42,26 +42,6 @@ test("accepts an allowlisted ChatGPT Client ID Metadata Document and public-clie
   assert.equal(requestedUrl, clientId);
 });
 
-test("accepts ChatGPT's explicit public-client authentication-method override", async () => {
-  const overrideClientId = clientId + "?token_endpoint_auth_method=none";
-  const overrideMetadata = { ...metadata, client_id: overrideClientId, token_endpoint_auth_method: "none" };
-  let requestedUrl;
-  const resolver = createCimdClientResolver({
-    allowedHosts: ["chatgpt.com"],
-    fetchImpl: async url => {
-      requestedUrl = url.href;
-      return jsonResponse(overrideMetadata);
-    }
-  });
-  assert.equal(resolver.isSupportedClientId(overrideClientId), true);
-  assert.deepEqual(await resolver.resolve(overrideClientId), {
-    clientId: overrideClientId,
-    clientName: "ChatGPT",
-    redirectUris: ["https://chatgpt.com/connector_platform_oauth_redirect"]
-  });
-  assert.equal(requestedUrl, overrideClientId);
-});
-
 test("rejects untrusted hosts and unsupported client metadata URL paths without fetching", async () => {
   let called = false;
   const resolver = createCimdClientResolver({

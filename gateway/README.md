@@ -15,7 +15,7 @@ Node.js 22 same-origin BFF, OAuth 2.1 Authorization Server core and browser Reso
 - `LIXH_BROWSER_BOOTSTRAP_PASSWORD`: initial administrator password (12-1024 characters), required only while the database has no users. Remove it after the first successful startup.
 - `LIXH_BROWSER_RESOURCE_AUDIENCE`: exact canonical HTTPS resource URI used by OAuth Clients. Required to authorize OAuth Bearer Tokens on `/api/lixh-browser/*`; it must exactly match the Client's registered/requested `resource` value.
 - `LIXH_BROWSER_OAUTH_ISSUER`: public HTTPS origin for OAuth discovery and authorization endpoints. HTTP is accepted only for loopback development. Must not include a path, query or fragment.
-- `LIXH_BROWSER_OAUTH_CIMD_ALLOWED_HOSTS`: optional comma-separated exact HTTPS host allowlist for OAuth Client ID Metadata Document fetches. Set `chatgpt.com` to enable ChatGPT CIMD; an empty value disables CIMD.
+- `LIXH_BROWSER_OAUTH_CIMD_ALLOWED_HOSTS`: comma-separated exact HTTPS host allowlist for OAuth Client ID Metadata Document fetches. Defaults to `chatgpt.com`; set an explicit empty value to disable CIMD.
 
 ## Startup
 

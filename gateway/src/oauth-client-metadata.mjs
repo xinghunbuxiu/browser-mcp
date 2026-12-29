@@ -18,13 +18,8 @@ function parseClientId(value, allowedHosts) {
   if (typeof value !== "string" || value.length > 2048) return null;
   let url;
   try { url = new URL(value); } catch { return null; }
-  // ChatGPT may append this explicit negotiation hint to select public-client
-  // authentication. Accept only this exact query; arbitrary query parameters
-  // remain forbidden.
-  const publicClientOverride = url.search === "?token_endpoint_auth_method=none";
   if (url.protocol !== "https:" || url.username || url.password || url.port
-      || (url.search && !publicClientOverride) || url.hash
-      || !allowedHosts.has(url.hostname.toLowerCase())
+      || url.search || url.hash || !allowedHosts.has(url.hostname.toLowerCase())
       || !clientMetadataPath.test(url.pathname)) return null;
   return url;
 }

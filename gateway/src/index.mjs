@@ -40,7 +40,9 @@ const authStore = createAuthStore(database.pool);
 const oauthClientStore = createOAuthClientStore(database.pool);
 const oauthAuthorizationStore = createOAuthAuthorizationStore(database.pool);
 const oauthTokenStore = createOAuthTokenStore(database.pool);
-const cimdAllowedHosts = (process.env.LIXH_BROWSER_OAUTH_CIMD_ALLOWED_HOSTS ?? "").split(",").map(value => value.trim()).filter(Boolean);
+// ChatGPT CIMD is the default client-registration path. An explicitly empty
+// environment value still disables it for deployments that intentionally opt out.
+const cimdAllowedHosts = (process.env.LIXH_BROWSER_OAUTH_CIMD_ALLOWED_HOSTS ?? "chatgpt.com").split(",").map(value => value.trim()).filter(Boolean);
 const cimdEgressProxyUrl = process.env.LIXH_BROWSER_GATEWAY_EGRESS_PROXY ?? "";
 if (process.env.NODE_ENV === "production" && cimdAllowedHosts.length > 0 && !cimdEgressProxyUrl) {
   throw new Error("LIXH_BROWSER_GATEWAY_EGRESS_PROXY is required when CIMD is enabled in production");
