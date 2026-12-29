@@ -88,6 +88,42 @@ export function createOAuthClientStore(pool) {
       }
     },
 
+    async registerDynamicClient(metadata, resourceAudience) {
+      if (!metadata || typeof metadata !== "object" || Array.isArray(metadata)) throw new Error("Invalid client metadata");
+      const grantTypes = metadata.grant_types ?? ["authorization_code"];
+      const responseTypes = metadata.response_types ?? ["code"];
+      if (!Array.isArray(grantTypes) || grantTypes.length === 0 || grantTypes.length > 2
+          || grantTypes.some(value => !["authorization_code", "refresh_token"].includes(value))
+          || !grantTypes.includes("authorization_code") || new Set(grantTypes).size !== grantTypes.length) {
+        throw new Error("Unsupported grant types");
+      }
+      if (!Array.isArray(responseTypes) || responseTypes.length !== 1 || responseTypes[0] !== "code") throw new Error("Unsupported response types");
+      if (metadata.token_endpoint_auth_method !== "none") throw new Error("Only public clients using token_endpoint_auth_method none are supported");
+      if (metadata.application_type !== undefined && !["native", "web"].includes(metadata.application_type)) throw new Error("Unsupported application type");
+      const requestedScopes = metadata.scope === undefined ? [...oauthScopes]
+        : typeof metadata.scope === "string" ? [...new Set(metadata.scope.split(" ").filter(Boolean))] : null;
+      if (!requestedScopes || requestedScopes.length === 0 || requestedScopes.some(scope => !isSupportedOAuthScope(scope))) throw new Error("Unsupported scope");
+      const value = normalizeInput({ clientName: metadata.client_name ?? "MCP Client", clientType: "public", redirectUris: metadata.redirect_uris, allowedScopes: requestedScopes, allowedResources: [resourceAudience] });
+      const id = "lixh_" + randomBytes(18).toString("base64url");
+      const connection = await pool.connect();
+      try {
+        await connection.query("BEGIN");
+        const inserted = await connection.query(
+          `INSERT INTO oauth_clients
+            (id, client_name, client_type, redirect_uris, grant_types, response_types, token_endpoint_auth_method, allowed_scopes, allowed_resources, client_secret_hash)
+           VALUES ($1, $2, 'public', $3::jsonb, $4, $5, 'none', $6, $7, NULL)
+           RETURNING id, client_name, client_type, redirect_uris, grant_types, response_types, token_endpoint_auth_method, allowed_scopes, allowed_resources, status, created_at`,
+          [id, value.name, JSON.stringify(value.redirectUris), grantTypes, responseTypes, value.allowedScopes, value.allowedResources]
+        );
+        await connection.query(
+          "INSERT INTO security_audit_events (client_id, event_type, subject_type, subject_id, outcome, metadata) VALUES ($1, 'oauth.client.dcr_registered', 'oauth_client', $1, 'success', $2::jsonb)",
+          [id, JSON.stringify({ registration_method: "dcr", application_type: metadata.application_type ?? "web" })]
+        );
+        await connection.query("COMMIT");
+        return inserted.rows[0];
+      } catch (error) { await connection.query("ROLLBACK"); throw error; }
+      finally { connection.release(); }
+    },
     async registerCimdClient(metadata, resourceAudience) {
       if (typeof metadata?.clientId !== "string" || metadata.clientId.length > 2048) {
         throw new Error("Invalid CIMD client identifier");
