@@ -96,7 +96,7 @@ test("gateway authenticates users, proxies owned sessions and protects Worker to
   const launchGateway = (extraEnv = {}) => {
     const child = spawn(process.execPath, ["src/index.mjs"], {
       cwd: new URL("..", import.meta.url),
-      env: { ...process.env, LIXH_BROWSER_GATEWAY_PORT: String(gatewayPort), LIXH_BROWSER_WORKER_URL: `http://127.0.0.1:${workerPort}`, LIXH_BROWSER_WORKER_TOKEN: "worker-secret", LIXH_BROWSER_BOOTSTRAP_USERNAME: "admin", LIXH_BROWSER_BOOTSTRAP_PASSWORD: "admin-password-strong", LIXH_BROWSER_CONSOLE_ORIGIN: `http://127.0.0.1:${gatewayPort}`, LIXH_BROWSER_RESOURCE_AUDIENCE: "https://resource.example/mcp", LIXH_BROWSER_OAUTH_ISSUER: "https://resource.example", LIXH_BROWSER_OAUTH_CIMD_ALLOWED_HOSTS: "chatgpt.com", LIXH_BROWSER_MAX_ACTIVE_SESSIONS_PER_USER: "2", ...extraEnv },
+      env: { ...process.env, LIXH_BROWSER_GATEWAY_PORT: String(gatewayPort), LIXH_BROWSER_WORKER_URL: `http://127.0.0.1:${workerPort}`, LIXH_BROWSER_WORKER_TOKEN: "worker-secret", LIXH_BROWSER_BOOTSTRAP_USERNAME: "admin", LIXH_BROWSER_BOOTSTRAP_PASSWORD: "admin-password-strong", LIXH_BROWSER_CONSOLE_ORIGIN: `http://127.0.0.1:${gatewayPort}`, LIXH_BROWSER_RESOURCE_AUDIENCE: "https://resource.example/mcp", LIXH_BROWSER_OAUTH_ISSUER: "https://resource.example", LIXH_BROWSER_MAX_ACTIVE_SESSIONS_PER_USER: "2", ...extraEnv },
       stdio: ["ignore", "pipe", "pipe"]
     });
     child.diagnosticOutput = "";
@@ -128,7 +128,8 @@ test("gateway authenticates users, proxies owned sessions and protects Worker to
   assert.equal(serverMetadata.authorization_endpoint, "https://resource.example/oauth/authorize");
   assert.deepEqual(serverMetadata.code_challenge_methods_supported, ["S256"]);
   assert.equal(serverMetadata.authorization_response_iss_parameter_supported, false);
-  assert.equal(serverMetadata.client_id_metadata_document_supported, true);
+  assert.equal(serverMetadata.client_id_metadata_document_supported, false);
+  assert.equal(serverMetadata.registration_endpoint, "https://resource.example/oauth/register");
   assert.deepEqual(serverMetadata.grant_types_supported, ["authorization_code", "refresh_token"]);
   assert.ok(serverMetadata.scopes_supported.includes("offline_access"));
   const resourceMetadataResponse = await fetch(base + "/.well-known/oauth-protected-resource/mcp");
@@ -192,18 +193,34 @@ test("gateway authenticates users, proxies owned sessions and protects Worker to
   assert.match(login.headers.get("set-cookie"), /SameSite=Lax/);
   const cookie = login.headers.get("set-cookie").split(";")[0];
   const headers = { cookie, origin, "content-type": "application/json" };
-  const registeredClient = await fetch(base + "/api/admin/oauth-clients", {
-    method: "POST", headers,
+  const invalidDcrRegistration = await fetch(base + "/oauth/register", {
+    method: "POST", headers: { "content-type": "application/json" },
+    body: JSON.stringify({ client_name: "Invalid MCP Client", token_endpoint_auth_method: "none" })
+  });
+  assert.equal(invalidDcrRegistration.status, 400);
+  assert.equal((await invalidDcrRegistration.json()).error, "invalid_client_metadata");
+
+  const registeredClient = await fetch(base + "/oauth/register", {
+    method: "POST", headers: { "content-type": "application/json" },
     body: JSON.stringify({
-      clientName: "Integration MCP Client",
-      clientType: "public",
-      redirectUris: ["https://client.example/callback"],
-      allowedScopes: ["offline_access", "browser.sessions.read", "browser.sessions.create", "browser.sessions.control"],
-      allowedResources: ["https://resource.example/mcp"]
+      client_name: "Integration MCP Client",
+      application_type: "web",
+      redirect_uris: ["https://client.example/callback"],
+      grant_types: ["authorization_code", "refresh_token"],
+      response_types: ["code"],
+      token_endpoint_auth_method: "none",
+      scope: "offline_access browser.sessions.read browser.sessions.create browser.sessions.control"
     })
   });
   assert.equal(registeredClient.status, 201);
-  const oauthClient = (await registeredClient.json()).client;
+  const dcrClient = await registeredClient.json();
+  assert.match(dcrClient.client_id, /^lixh_[A-Za-z0-9_-]+$/);
+  assert.equal(dcrClient.token_endpoint_auth_method, "none");
+  assert.equal(dcrClient.client_name, "Integration MCP Client");
+  assert.deepEqual(dcrClient.redirect_uris, ["https://client.example/callback"]);
+  assert.equal(typeof dcrClient.client_id_issued_at, "number");
+  assert.equal(dcrClient.client_secret, undefined, "public DCR clients must not receive a client secret");
+  const oauthClient = { id: dcrClient.client_id };
   const confidentialRegistration = await fetch(base + "/api/admin/oauth-clients", {
     method: "POST", headers,
     body: JSON.stringify({
