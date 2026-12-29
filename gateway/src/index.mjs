@@ -415,7 +415,8 @@ const server = createServer(async (req, res) => {
         scope: client.allowed_scopes.join(" ")
       }, { "cache-control": "no-store", pragma: "no-cache" });
     } catch (error) {
-      const validation = /^(Invalid client metadata|Client name|Provide |Redirect URI|At least one scope|Unsupported OAuth scope|Invalid scope|Unsupported scope|Unsupported grant types|Unsupported response types|Only public clients|Unsupported application type)/.test(error.message);
+      const validation = error instanceof SyntaxError || error.message === "request body too large"
+        || /^(Invalid client metadata|Client name|Provide |Redirect URI|At least one scope|Unsupported OAuth scope|Invalid scope|Unsupported scope|Unsupported grant types|Unsupported response types|Only public clients|Unsupported application type)/.test(error.message);
       return oauthError(res, validation ? 400 : 503, validation ? "invalid_client_metadata" : "registration_unavailable");
     }
   }
