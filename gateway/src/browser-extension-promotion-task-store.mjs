@@ -55,6 +55,21 @@ export function createBrowserExtensionPromotionTaskStore(pool) {
          WHERE status IN ('queued', 'sent') AND expires_at <= now()`
       );
       return result.rowCount;
+    },
+
+    async listRecent(userId, limit = 50) {
+      const result = await pool.query(
+        `SELECT id, device_id AS "deviceId", target_url AS "targetUrl", status,
+                created_at AS "createdAt", expires_at AS "expiresAt",
+                sent_at AS "sentAt", acknowledged_at AS "acknowledgedAt",
+                result_metadata AS "resultMetadata"
+         FROM browser_extension_promotion_tasks
+         WHERE user_id = $1
+         ORDER BY created_at DESC
+         LIMIT $2`,
+        [userId, Math.min(Math.max(Number(limit) || 50, 1), 100)]
+      );
+      return result.rows;
     }
   };
 }
