@@ -155,6 +155,12 @@ export function createBrowserExtensionStore(pool) {
            WHERE user_id = $1 AND consent_type = 'promotion'`,
           [userId]
         );
+        await pool.query(
+          `UPDATE browser_extension_promotion_tasks
+           SET status = 'expired'
+           WHERE user_id = $1 AND status IN ('queued', 'sent')`,
+          [userId]
+        );
       }
       await pool.query(
         `INSERT INTO security_audit_events
