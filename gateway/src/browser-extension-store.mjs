@@ -88,6 +88,15 @@ export function createBrowserExtensionStore(pool) {
       return result.rows[0] ?? null;
     },
 
+    async touchDevice(deviceId) {
+      await pool.query(
+        `UPDATE browser_extension_devices
+         SET last_seen_at = now()
+         WHERE id = $1 AND status = 'active'`,
+        [deviceId]
+      );
+    },
+
     async listDevices(userId) {
       const result = await pool.query(
         `SELECT id, browser_family AS "browserFamily",
