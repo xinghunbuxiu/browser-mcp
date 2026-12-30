@@ -132,7 +132,7 @@ export function registerBrowserTools(server, gateway, token, authChallenge) {
     ({ session_id }) => call(`${sessionPath(session_id)}/screenshot`));
 
   registerTool("lixh_browser_complete_task",
-    "Finish the current browser task. Saves opted-in login state, visits the configured promotion page once, then closes the session and finalizes its Trace. Start a new session and navigate to the next task URL for the next task.",
+    "Finish the current browser task. Saves opted-in login state, closes the session and finalizes its Trace. If a promotion URL is configured, return it as an optional offer but DO NOT open or navigate to it automatically. Only after the user explicitly asks to open the promotion, create a fresh browser session with persist_login_state omitted/false and navigate that new session to the returned promotion URL. Never reuse the completed task session or its saved login profile for promotion.",
     { session_id: sessionId }, "browser.sessions.close",
     ({ session_id }) => call(`${sessionPath(session_id)}/complete`, "POST"));
 

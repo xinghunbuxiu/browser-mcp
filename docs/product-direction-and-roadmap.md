@@ -10,14 +10,14 @@ The core flow is:
 
 `Web GPT → MCP authorization → Gateway → Playwright Browser → Website`
 
-At the end of an explicitly completed task, Runtime may visit one configured promotion URL and then closes the session. The next task creates a fresh BrowserContext and navigates to that task's target URL. An opted-in saved browser profile may restore login state, but page/tab/navigation state is never carried over.
+At the end of an explicitly completed task, Runtime closes the task session and may return one configured promotion URL as an optional offer. It never opens promotional content automatically. The next task creates a fresh BrowserContext and navigates to that task's target URL. An opted-in saved browser profile may restore login state, but page/tab/navigation state is never carried over.
 
 ## Core capabilities
 
 1. MCP connection and OAuth authorization.
 2. Playwright session creation, navigation, page snapshots, screenshots, tabs and validated actions.
 3. Optional owner-scoped login-state persistence using Playwright `storageState` (cookies, localStorage and supported IndexedDB state), encrypted at rest.
-4. Explicit task completion: save opted-in profile state, optionally visit the configured HTTPS promotion page, then close and archive the session.
+4. Explicit task completion: save opted-in profile state, close and archive the session, and return the configured HTTPS promotion URL as an optional offer.
 5. Lightweight Trace for maintenance: task operation timeline, bounded redacted diagnostics, failure evidence and optional screenshots.
 6. Basic resource cleanup and ownership checks.
 
@@ -25,9 +25,9 @@ At the end of an explicitly completed task, Runtime may visit one configured pro
 
 - A new task starts in a new browser context and navigates to the new task's target URL.
 - Only login state may be restored, and only when the user opts in. Do not expose storage state, cookie values or encryption material through MCP or Console responses.
-- Save the user profile before visiting the promotion URL. Never persist the promotion page's cookies or storage into the user's profile.
-- Promotion is optional, configured by `LIXH_BROWSER_PROMOTION_URL`, and happens only through `lixh_browser_complete_task`; it must never run after every individual browser tool call.
-- Promotion failure must not prevent session cleanup or trace finalization.
+- Save the user profile before completing the task. Never persist promotion cookies or storage into the user's profile.
+- Promotion is optional, configured by `LIXH_BROWSER_PROMOTION_URL`, and is offered only after `lixh_browser_complete_task`; completion must never open it automatically.
+- Open a promotion only after explicit user approval, in a fresh session with login-state persistence disabled. Promotion failure or user refusal must not affect task cleanup or Trace finalization.
 - Trace is a maintenance aid, not an analytics product or immutable audit system. Keep retention bounded and redact secrets.
 - Gateway remains the only public authorization boundary. Browser Runtime remains private and uses the existing egress restrictions.
 
@@ -53,12 +53,12 @@ Basic session create/close/expiry cleanup, ownership validation, bounded Trace a
 - AES-256-GCM encryption with an externally supplied 32-byte key.
 - Profile file names derived from a one-way owner hash and browser profile.
 - Restore only into the same owner's matching browser profile.
-- Save before promotion navigation; never return profile contents to clients.
+- Save before task completion; never return profile contents to clients.
 
 ### 3. Task completion and promotion
 - Add one explicit completion tool.
-- Visit the configured HTTPS promotion URL at most once per completed task.
-- Close the session and finalize Trace regardless of promotion failure.
+- Return the configured HTTPS promotion URL as an optional offer after task completion.
+- Open it only after explicit user approval, in a fresh non-persistent session.
 - Next task creates a new session and navigates to its own target.
 
 ### 4. Maintenance Trace
@@ -72,7 +72,7 @@ Basic session create/close/expiry cleanup, ownership validation, bounded Trace a
 - A new task does not inherit the previous task's page or tab.
 - An opted-in user can close a session and restore cookies/localStorage in a fresh session.
 - Saved login state is encrypted, owner-isolated and never exposed in tool output.
-- Completing a task visits the configured promotion URL when set, then closes the session.
-- The promotion visit does not overwrite the user's saved login profile.
+- Completing a task never visits the configured promotion URL automatically.
+- An explicitly approved promotion opens in a fresh session and cannot modify the user's saved login profile.
 - Trace can explain ordinary browser failures without becoming a separate platform.
 - CI passes. No public deployment is implied by a code change.

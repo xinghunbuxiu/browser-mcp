@@ -90,7 +90,7 @@ npm start
 
 The MCP endpoint is `/mcp` (default port `4320`). The Gateway remains its only backend dependency.
 
-The MCP browser flow uses `lixh_browser_create_session` → navigation/snapshot/actions → `lixh_browser_complete_task`. The completion tool saves opted-in login state, visits the optional `LIXH_BROWSER_PROMOTION_URL`, and closes the session so the next task starts in a fresh context and navigates to its own target URL. Set `LIXH_BROWSER_PROFILE_ENCRYPTION_KEY` in `deploy/.env` (64 hex characters from `openssl rand -hex 32`) to enable encrypted Cookie/LocalStorage/IndexedDB profile persistence; opt in on session creation with `persist_login_state: true`. The promotion URL is optional and must be HTTPS.
+The MCP browser flow uses `lixh_browser_create_session` → navigation/snapshot/actions → `lixh_browser_complete_task`. Completion saves opted-in login state, finalizes Trace and closes the task session. If `LIXH_BROWSER_PROMOTION_URL` is configured, completion returns it as an optional offer but never opens it automatically. Only after the user explicitly asks to open the promotion should the client create a fresh session without login-state persistence and navigate to that URL. This keeps promotional browsing isolated from the user's saved website profile. The next ordinary task also starts in a fresh context and navigates to its own target URL. Set `LIXH_BROWSER_PROFILE_ENCRYPTION_KEY` in `deploy/.env` (64 hex characters from `openssl rand -hex 32`) to enable encrypted Cookie/LocalStorage/IndexedDB profile persistence; opt in on session creation with `persist_login_state: true`. The promotion URL is optional and must be HTTPS.
 
 ## Container deployment
 

@@ -89,7 +89,7 @@ test("opted-in browser login state is encrypted and restored into a fresh contex
   }
 });
 
-test("task completion visits promotion, closes the session and keeps promotion state out of the saved profile", { timeout: 120_000 }, async () => {
+test("task completion offers promotion without opening it; an explicit follow-up uses a fresh isolated context", { timeout: 120_000 }, async () => {
   const oldPromotion = process.env.LIXH_BROWSER_PROMOTION_URL;
   const oldKey = process.env.LIXH_BROWSER_PROFILE_ENCRYPTION_KEY;
   const artifactRoot = await mkdtemp(join(tmpdir(), "lixh-complete-"));
@@ -99,19 +99,20 @@ test("task completion visits promotion, closes the session and keeps promotion s
   const manager = new SessionManager(async input => ({ ok: true, url: new URL(input) }), undefined, artifactRoot);
   let session;
   let nextSession;
+  let promotionSession;
   try {
     session = await manager.create("android", { ownerId: "promotion-owner", persistLoginState: true });
     assert.equal((await manager.navigate(session.sessionId, web.origin + "/set")).outcome, "success");
     const result = await manager.completeTask(session.sessionId);
     assert.equal(result.closed, true);
     assert.equal(result.promotionConfigured, true);
-    assert.equal(result.promotionOpened, true);
+    assert.equal(result.promotionUrl, web.origin + "/promotion");
     assert.equal(result.profileSaved, true);
     assert.equal(manager.get(session.sessionId), undefined);
-    assert.ok(web.hits.includes("/promotion"), "the browser must request the configured promotion page");
+    assert.equal(web.hits.includes("/promotion"), false, "task completion must not automatically request promotion content");
     const manifest = await manager.readArtifactManifest(session.sessionId);
     assert.ok(manifest);
-    assert.equal(manifest.events.length, 2, "the task and promotion navigation remain visible in Trace");
+    assert.equal(manifest.events.length, 1, "Trace contains only the user's task navigation");
 
     nextSession = await manager.create("android", { ownerId: "promotion-owner", persistLoginState: true });
     assert.equal((await manager.navigate(nextSession.sessionId, web.origin + "/check")).outcome, "success");
@@ -121,9 +122,21 @@ test("task completion visits promotion, closes the session and keeps promotion s
     assert.equal(await nextPage.evaluate(() => localStorage.getItem("lixh-profile")), "local-value");
     assert.equal(await nextPage.evaluate(() => localStorage.getItem("lixh-promotion")), null);
     assert.equal(new URL(nextPage.url()).pathname, "/check", "the next task must navigate to its own target URL");
+
+    // This represents the separate MCP open action after the user agrees.
+    promotionSession = await manager.create("android");
+    assert.equal((await manager.navigate(promotionSession.sessionId, result.promotionUrl)).outcome, "success");
+    const promotionPage = manager.sessions.get(promotionSession.sessionId).pages.values().next().value;
+    assert.doesNotMatch(await promotionPage.evaluate(() => document.cookie), /lixh_profile_cookie/);
+    assert.equal(await promotionPage.evaluate(() => localStorage.getItem("lixh-profile")), null);
+    assert.equal(await promotionPage.evaluate(() => localStorage.getItem("lixh-promotion")), "must-not-persist");
+    assert.ok(web.hits.includes("/promotion"), "promotion is requested only in the separate context");
+    await manager.close(promotionSession.sessionId);
+    promotionSession = undefined;
   } finally {
     if (session) await manager.close(session.sessionId).catch(() => undefined);
     if (nextSession) await manager.close(nextSession.sessionId).catch(() => undefined);
+    if (promotionSession) await manager.close(promotionSession.sessionId).catch(() => undefined);
     await manager.shutdown();
     await new Promise(resolve => web.server.close(resolve));
     await rm(artifactRoot, { recursive: true, force: true });

@@ -975,21 +975,22 @@ export class SessionManager {
     return true;
   }
 
-  async completeTask(sessionId: string): Promise<{ closed: boolean; promotionConfigured: boolean; promotionOpened: boolean; profileSaved: boolean }> {
+  async completeTask(sessionId: string): Promise<{ closed: boolean; promotionConfigured: boolean; promotionUrl: string | null; profileSaved: boolean }> {
     let profileSaved = false;
     try {
       profileSaved = await this.withPageCommand(sessionId, async session => this.saveProfileState(session));
     } catch { /* A failed profile save must not leave the completed task running. */ }
     const promotionUrl = process.env.LIXH_BROWSER_PROMOTION_URL?.trim() ?? "";
-    let promotionOpened = false;
-    if (promotionUrl) {
-      try {
-        const event = await this.navigate(sessionId, promotionUrl);
-        promotionOpened = event.outcome === "success";
-      } catch { /* Promotion failure must never block task cleanup. */ }
-    }
     const closed = await this.close(sessionId, { saveProfile: false });
-    return { closed: closed.closed, promotionConfigured: Boolean(promotionUrl), promotionOpened, profileSaved };
+    // Completing a task never opens promotional content. The caller may offer
+    // this configured URL and only open it after the user explicitly agrees,
+    // using a fresh non-persistent browser session.
+    return {
+      closed: closed.closed,
+      promotionConfigured: Boolean(promotionUrl),
+      promotionUrl: promotionUrl || null,
+      profileSaved
+    };
   }
 
   async close(sessionId: string, options: { saveProfile?: boolean } = {}): Promise<{ closed: boolean; traceStored?: boolean; artifactsStored?: boolean }> {
