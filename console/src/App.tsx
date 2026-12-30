@@ -236,7 +236,7 @@ export default function App() {
       const data = await response.json().catch(() => ({}));
       if (!response.ok) throw new Error(data.error || "无法创建绑定挑战");
       setExtensionEnrollment(data as ExtensionEnrollment);
-      setNotice("绑定挑战已创建，有效期 5 分钟。扩展安装流程尚未开放。");
+      setNotice("绑定挑战已创建，有效期 5 分钟。请在 Chrome / Edge 扩展管理器加载项目的 extension 目录，再打开扩展弹窗完成绑定。");
     } catch (error) { setNotice(error instanceof Error ? error.message : "创建绑定挑战失败"); }
     finally { setExtensionBusy(false); }
   }
@@ -350,7 +350,7 @@ export default function App() {
         <section className="panel-card extension-panel">
           <div className="card-head"><div><h3>浏览器扩展设备</h3><p>管理已绑定的 Chrome / Edge 扩展设备。</p></div><button className="text-button" disabled={extensionBusy} onClick={() => run(refreshExtensionDevices)}>刷新状态</button></div>
           <div className="extension-toolbar"><button className="outline" disabled={extensionBusy} onClick={createExtensionEnrollment}>生成设备绑定码</button><label className="consent-toggle"><input type="checkbox" checked={promotionConsent} disabled={extensionBusy} onChange={e => updatePromotionConsent(e.target.checked)}/>允许在本机浏览器打开推广网址</label></div>
-          {extensionEnrollment && <div className="extension-enrollment"><b>一次性绑定挑战</b><code>{extensionEnrollment.challenge}</code><small>有效至 {new Date(extensionEnrollment.expiresAt).toLocaleString()}。当前还不能完成扩展绑定。</small></div>}
+          {extensionEnrollment && <div className="extension-enrollment"><b>一次性绑定挑战</b><code>{extensionEnrollment.challenge}</code><small>有效至 {new Date(extensionEnrollment.expiresAt).toLocaleString()}。请在扩展弹窗填写 Gateway 地址和此挑战。</small></div>}
           <div className="extension-device-list">{extensionDevices.map(device => <div className="extension-device" key={device.id}><div><b>{device.browserFamily.toUpperCase()} · {device.extensionVersion}</b><small>{device.status === "active" ? "已绑定" : "已撤销"} · 最近在线 {device.lastSeenAt ? new Date(device.lastSeenAt).toLocaleString() : "从未"}</small></div>{device.status === "active" && <button className="text-button danger" disabled={extensionBusy} onClick={() => revokeExtensionDevice(device.id)}>撤销设备</button>}</div>)}{!extensionDevices.length && <div className="quiet-empty">暂无已绑定设备。</div>}</div>
           <div className="extension-device-list promotion-task-list">
             <div className="extension-task-heading"><b>最近推广任务</b><small>只记录打开标签页的结果，不代表广告曝光或点击。</small></div>
