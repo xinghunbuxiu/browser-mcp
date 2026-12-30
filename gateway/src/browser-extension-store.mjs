@@ -118,6 +118,12 @@ export function createBrowserExtensionStore(pool) {
           return false;
         }
         await client.query(
+          `UPDATE browser_extension_promotion_tasks
+           SET status = 'expired'
+           WHERE device_id = $1 AND status IN ('queued', 'sent')`,
+          [deviceId]
+        );
+        await client.query(
           `INSERT INTO security_audit_events
              (actor_user_id, event_type, subject_type, subject_id, outcome)
            VALUES ($1, 'browser_extension.device.revoked', 'browser_extension_device', $2, 'success')`,
