@@ -1,0 +1,10 @@
+{
+  "manifest_version": 3,
+  "name": "Lixh Browser MCP",
+  "version": "0.1.0",
+  "description": "Connect this browser to your authorized Lixh Browser MCP account.",
+  "permissions": ["storage", "alarms"],
+  "optional_host_permissions": ["https://*/*"],
+  "background": { "service_worker": "service-worker.js", "type": "module" },
+  "action": { "default_popup": "popup.html", "default_title": "Lixh Browser MCP" }
+}
