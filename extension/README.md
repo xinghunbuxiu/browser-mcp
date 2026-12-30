@@ -2,6 +2,8 @@
 
 This is the unpacked Manifest V3 extension for the Browser MCP device channel. It is not yet published in the Chrome Web Store or Edge Add-ons.
 
+For deployment-host rollout, environment configuration and end-to-end device verification, see [Extension deployment and test](../docs/extension-deployment-and-test.md).
+
 ## Install locally
 
 1. Obtain the repository source on the computer that will run the extension.
