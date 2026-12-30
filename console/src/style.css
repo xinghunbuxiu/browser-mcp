@@ -105,3 +105,17 @@
 .password-dialog>label input:focus{border-color:#7599d4;box-shadow:0 0 0 2px #7599d433}
 .password-dialog>.primary{justify-content:center}
 @media(max-width:600px){.password-dialog{padding:17px}.top-status{gap:6px}}
+
+.extension-panel { margin-top: 18px; }
+.extension-toolbar { display: flex; align-items: center; flex-wrap: wrap; gap: 14px; margin: 14px 0; }
+.consent-toggle { display: inline-flex; align-items: center; gap: 8px; color: var(--muted, #687386); font-size: 13px; }
+.consent-toggle input { accent-color: var(--accent, #4778d9); }
+.extension-enrollment { display: grid; gap: 7px; padding: 12px 14px; margin: 12px 0; border: 1px solid var(--border, #dfe4ec); border-radius: 10px; }
+.extension-enrollment code { overflow-wrap: anywhere; font-size: 13px; }
+.extension-enrollment small, .extension-device small { color: var(--muted, #687386); }
+.extension-device-list { display: grid; gap: 8px; }
+.extension-device { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 12px 0; border-top: 1px solid var(--border, #e5e9ef); }
+.extension-device > div { display: grid; gap: 5px; min-width: 0; }
+.extension-note { margin: 12px 0 0; color: var(--muted, #687386); font-size: 12px; line-height: 1.6; }
+.text-button.danger { color: #b54747; }
+@media (max-width: 640px) { .extension-device { align-items: flex-start; flex-direction: column; } }
