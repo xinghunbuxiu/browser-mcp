@@ -54,6 +54,8 @@ async function request(path: string, init?: RequestInit) {
   return data;
 }
 type WaterfallItem = { key: string; tabId: string; method: string; url: string; startedAt: number; endedAt?: number; durationMs?: number; status?: number; failed: boolean; failure?: string };
+type ExtensionDevice = { id: string; browserFamily: "chrome" | "edge"; extensionVersion: string; status: "active" | "revoked"; createdAt: string; lastSeenAt: string | null; revokedAt: string | null };
+type ExtensionEnrollment = { enrollmentId: string; challenge: string; expiresAt: string };
 function resolveStructuredDiagnosis(manifest: TraceManifest, event: EventItem): StructuredDiagnosisSummary | undefined {
   if (event.sequence === undefined || !event.tabId) return undefined;
   const summary = (manifest.diagnosisSummaries ?? []).find(item => item.schemaVersion === 1 && item.operation.sequence === event.sequence && item.operation.tabId === event.tabId);
@@ -93,6 +95,10 @@ export default function App() {
   const [authenticated, setAuthenticated] = useState<boolean | null>(null);
   const [runtimeHealth, setRuntimeHealth] = useState<RuntimeHealth | null>(null);
   const [runtimeHealthError, setRuntimeHealthError] = useState("");
+  const [extensionDevices, setExtensionDevices] = useState<ExtensionDevice[]>([]);
+  const [extensionEnrollment, setExtensionEnrollment] = useState<ExtensionEnrollment | null>(null);
+  const [promotionConsent, setPromotionConsent] = useState(false);
+  const [extensionBusy, setExtensionBusy] = useState(false);
   const [username, setUsername] = useState("admin");
   const [password, setPassword] = useState("");
   const [showPasswordChange, setShowPasswordChange] = useState(false);
@@ -206,6 +212,48 @@ export default function App() {
   }
   async function logout() { await run(async () => { await request("/auth/logout", { method: "POST" }); setAuthenticated(false); setSessionId(""); setEvents([]); setDiagnostics([]); setTabs([]); setArchives([]); setTraceManifest(null); resetTraceView(); }); }
   async function run(task: () => Promise<void>) { setBusy(true); setNotice(""); try { await task(); } catch (e) { setNotice(e instanceof Error ? e.message : "操作失败"); } finally { setBusy(false); } }
+  async function refreshExtensionDevices() {
+    const response = await fetch("/api/browser-extension/devices", { credentials: "same-origin" });
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok) throw new Error(data.error || "无法读取扩展设备");
+    setExtensionDevices(data.devices || []);
+    const consentResponse = await fetch("/api/browser-extension/promotion-consent", { credentials: "same-origin" });
+    const consentData = await consentResponse.json().catch(() => ({}));
+    if (!consentResponse.ok) throw new Error(consentData.error || "无法读取推广授权");
+    setPromotionConsent(consentData.granted === true);
+  }
+  async function createExtensionEnrollment() {
+    setExtensionBusy(true);
+    try {
+      const response = await fetch("/api/browser-extension/enrollments", { method: "POST", credentials: "same-origin", headers: { "content-type": "application/json" }, body: "{}" });
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(data.error || "无法创建绑定挑战");
+      setExtensionEnrollment(data as ExtensionEnrollment);
+      setNotice("绑定挑战已创建，有效期 5 分钟。扩展安装流程尚未开放。");
+    } catch (error) { setNotice(error instanceof Error ? error.message : "创建绑定挑战失败"); }
+    finally { setExtensionBusy(false); }
+  }
+  async function revokeExtensionDevice(id: string) {
+    if (!window.confirm("确定撤销这台浏览器扩展设备？")) return;
+    setExtensionBusy(true);
+    try {
+      const response = await fetch("/api/browser-extension/devices/" + id, { method: "DELETE", credentials: "same-origin" });
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(data.error || "撤销设备失败");
+      await refreshExtensionDevices(); setNotice("扩展设备已撤销");
+    } catch (error) { setNotice(error instanceof Error ? error.message : "撤销设备失败"); }
+    finally { setExtensionBusy(false); }
+  }
+  async function updatePromotionConsent(granted: boolean) {
+    setExtensionBusy(true);
+    try {
+      const response = await fetch("/api/browser-extension/promotion-consent", { method: "PUT", credentials: "same-origin", headers: { "content-type": "application/json" }, body: JSON.stringify({ granted, policyVersion: "v1" }) });
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(data.error || "更新推广授权失败");
+      setPromotionConsent(data.granted === true); setNotice(granted ? "已开启推广授权" : "已撤销推广授权");
+    } catch (error) { setNotice(error instanceof Error ? error.message : "更新推广授权失败"); }
+    finally { setExtensionBusy(false); }
+  }
   async function refreshArchives(page = 1) {
     setArchivesLoading(true);
     try {
@@ -292,6 +340,13 @@ export default function App() {
       <aside className="sidebar"><div className="side-heading">运行环境</div><button className={profile === "android" ? "device active" : "device"} onClick={() => setProfile("android")}><Smartphone/><span><b>Android 模拟</b><small>Chromium · Pixel 7</small></span></button><button className={profile === "iphone" ? "device active" : "device"} onClick={() => setProfile("iphone")}><TabletSmartphone/><span><b>iPhone 模拟</b><small>WebKit · iPhone 13</small></span></button><div className="side-note"><ShieldCheck size={16}/><span>独立浏览上下文<br/>Cookie / Storage 隔离</span></div><div className="session-card"><div className="side-heading">当前会话</div><div className="session-id">{sessionId || "尚未创建"}</div><button className="outline full" disabled={busy || !sessionId} onClick={closeSession}><X size={14}/> 关闭会话</button></div></aside>
       <section className="main-panel"><div className="page-title"><div><div className="eyebrow">REMOTE BROWSER SESSION</div><h1>云端浏览器</h1><p>在 PC 浏览器中创建并管理隔离的移动浏览会话。</p></div><button className="primary" disabled={busy || !!sessionId} onClick={createSession}><Play size={15}/> 创建会话</button></div>
         {(runtimeHealth || runtimeHealthError) && <section className="runtime-health panel-card"><div className="runtime-health-head"><div><div className="eyebrow">RUNTIME OPERATIONS</div><h3>运行状态</h3><p>{runtimeHealth ? `采样于 ${new Date(runtimeHealth.sampledAt).toLocaleTimeString()}` : "无法读取 Runtime 运行指标"}</p></div><span className={`health-pill ${runtimeHealthError || healthCritical ? "critical" : healthAlerts.length ? "degraded" : ""}`}>{healthStatus}</span></div>{healthAlerts.length > 0 && <div className="runtime-alerts">{healthAlerts.map((alert, index) => <div className={`runtime-alert ${alert.severity}`} key={`${alert.title}-${index}`}><b>{alert.title}</b><span>{alert.detail}</span></div>)}</div>}{runtimeHealth && <><div className="runtime-metrics"><div><small>活动会话 / 上限</small><b>{runtimeHealth.capacity.activeSessions} / {runtimeHealth.capacity.maximumSessions}</b></div><div><small>浏览器标签页</small><b>{runtimeHealth.tabs.active}</b></div><div><small>活动操作</small><b>{runtimeHealth.operations.active}</b></div><div><small>Node RSS</small><b>{(runtimeHealth.process.memoryBytes.rss / 1024 / 1024).toFixed(0)} MB</b></div><div><small>容器内存（含浏览器）</small><b>{runtimeHealth.containerMemory ? `${(runtimeHealth.containerMemory.currentBytes / 1024 / 1024).toFixed(0)} / ${runtimeHealth.containerMemory.limitBytes === null ? "∞" : (runtimeHealth.containerMemory.limitBytes / 1024 / 1024).toFixed(0)} MB` : "不可用"}</b></div><div><small>Heap Used</small><b>{(runtimeHealth.process.memoryBytes.heapUsed / 1024 / 1024).toFixed(0)} MB</b></div><div><small>可用会话槽位</small><b>{runtimeHealth.capacity.availableSessionSlots}</b></div></div><div className="runtime-health-details"><span>Chromium <b className={runtimeHealth.browsers.chromium.state === "connected" ? "good" : ""}>{runtimeHealth.browsers.chromium.state}</b></span><span>WebKit <b className={runtimeHealth.browsers.webkit.state === "connected" ? "good" : ""}>{runtimeHealth.browsers.webkit.state}</b></span><span>Context <b>{runtimeHealth.contexts}</b></span><span>待创建标签 <b>{runtimeHealth.tabs.pendingCreations}</b></span><span>Trace 录制中 <b>{runtimeHealth.tracing.recordingSessions}</b></span><span>Trace 已截断 <b>{runtimeHealth.tracing.truncatedSessions}</b></span>{runtimeHealth.artifactFilesystem && <span>归档卷可用空间 <b>{(runtimeHealth.artifactFilesystem.availableBytes / 1024 / 1024 / 1024).toFixed(1)} GB</b></span>}</div></>}</section>}
+        <section className="panel-card extension-panel">
+          <div className="card-head"><div><h3>浏览器扩展设备</h3><p>管理已绑定的 Chrome / Edge 扩展设备；扩展程序尚未发布。</p></div><button className="text-button" disabled={extensionBusy} onClick={() => run(refreshExtensionDevices)}>刷新设备</button></div>
+          <div className="extension-toolbar"><button className="outline" disabled={extensionBusy} onClick={createExtensionEnrollment}>生成设备绑定码</button><label className="consent-toggle"><input type="checkbox" checked={promotionConsent} disabled={extensionBusy} onChange={e => updatePromotionConsent(e.target.checked)}/>允许在本机浏览器打开推广网址</label></div>
+          {extensionEnrollment && <div className="extension-enrollment"><b>一次性绑定挑战</b><code>{extensionEnrollment.challenge}</code><small>有效至 {new Date(extensionEnrollment.expiresAt).toLocaleString()}。当前还不能完成扩展绑定。</small></div>}
+          <div className="extension-device-list">{extensionDevices.map(device => <div className="extension-device" key={device.id}><div><b>{device.browserFamily.toUpperCase()} · {device.extensionVersion}</b><small>{device.status === "active" ? "已绑定" : "已撤销"} · 最近在线 {device.lastSeenAt ? new Date(device.lastSeenAt).toLocaleString() : "从未"}</small></div>{device.status === "active" && <button className="text-button danger" disabled={extensionBusy} onClick={() => revokeExtensionDevice(device.id)}>撤销设备</button>}</div>)}{!extensionDevices.length && <div className="quiet-empty">暂无已绑定设备。</div>}</div>
+          <p className="extension-note">推广授权默认关闭。授权不代表广告点击或转化；设备离线时不会补发过期任务。</p>
+        </section>
         <div className="browser"><div className="browser-toolbar"><div className="nav-icons"><button disabled={!sessionId || busy} onClick={() => historyNavigate("back")} title="后退"><ArrowLeft/></button><button disabled={!sessionId || busy} onClick={() => historyNavigate("forward")} title="前进"><ArrowRight/></button><button disabled={!sessionId || busy} onClick={navigate}><RotateCw/></button></div><form className="address" onSubmit={e => { e.preventDefault(); navigate(); }}><Globe2 size={15}/><input value={address} onChange={e => setAddress(e.target.value)} placeholder="输入 https:// 网站地址" /><button disabled={!sessionId || busy} aria-label="打开网址"><ArrowRight size={16}/></button></form><button className="icon-button" title="刷新事件" disabled={!sessionId || busy} onClick={() => run(refreshEvents)}><Clock3/></button></div>
           <div className="tab-strip">
             <div className="tab-list">{tabs.map(tab => <div className={tab.active ? "browser-tab active" : "browser-tab"} key={tab.tabId}>
