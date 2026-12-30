@@ -32,7 +32,7 @@ async function connect() {
   socket.addEventListener("close", () => {
     if (activeSocket === socket) activeSocket = null;
     chrome.storage.local.set({ connected: false });
-    chrome.alarms.create("lixh-browser-reconnect", { delayInMinutes: 0.1 });
+    chrome.alarms.create("lixh-browser-reconnect", { delayInMinutes: 0.5 });
   });
   socket.addEventListener("error", () => socket.close());
   socket.addEventListener("message", event => {
