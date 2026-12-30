@@ -1164,6 +1164,7 @@ server.on("upgrade", (req, socket, head) => {
       let message;
       try { message = JSON.parse(raw.toString()); } catch { ws.close(1008, "invalid message"); return; }
       if (message?.type === "ping") {
+        void browserExtensionStore.touchDevice(enrollment.deviceId).catch(() => undefined);
         ws.send(JSON.stringify({ type: "pong", serverTime: new Date().toISOString() }));
       } else if (message?.type === "ack") {
         if (typeof message.taskId !== "string" || !/^[0-9a-f-]{36}$/i.test(message.taskId)
