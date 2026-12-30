@@ -193,6 +193,57 @@ test("gateway authenticates users, proxies owned sessions and protects Worker to
   assert.match(login.headers.get("set-cookie"), /SameSite=Lax/);
   const cookie = login.headers.get("set-cookie").split(";")[0];
   const headers = { cookie, origin, "content-type": "application/json" };
+
+  const enrollmentResponse = await fetch(base + "/api/browser-extension/enrollments", {
+    method: "POST", headers, body: JSON.stringify({})
+  });
+  assert.equal(enrollmentResponse.status, 201);
+  const enrollment = await enrollmentResponse.json();
+  assert.match(enrollment.challenge, /^[A-Za-z0-9_-]{40,128}$/);
+  const deviceCredential = Buffer.alloc(32, 7).toString("base64url");
+  const enrolled = await fetch(base + "/api/browser-extension/enrollments/complete", {
+    method: "POST", headers,
+    body: JSON.stringify({
+      challenge: enrollment.challenge,
+      browserFamily: "chrome",
+      extensionVersion: "0.1.0",
+      credential: deviceCredential
+    })
+  });
+  assert.equal(enrolled.status, 201);
+  const enrolledDevice = (await enrolled.json()).device;
+  assert.equal(enrolledDevice.browser_family, "chrome");
+  const replayedEnrollment = await fetch(base + "/api/browser-extension/enrollments/complete", {
+    method: "POST", headers,
+    body: JSON.stringify({
+      challenge: enrollment.challenge,
+      browserFamily: "chrome",
+      extensionVersion: "0.1.0",
+      credential: Buffer.alloc(32, 8).toString("base64url")
+    })
+  });
+  assert.equal(replayedEnrollment.status, 400, "an enrollment challenge must be single-use");
+  const listedDevices = await fetch(base + "/api/browser-extension/devices", { headers });
+  assert.equal(listedDevices.status, 200);
+  assert.equal((await listedDevices.json()).devices.length, 1);
+  const consentBefore = await fetch(base + "/api/browser-extension/promotion-consent", { headers });
+  assert.equal((await consentBefore.json()).granted, false);
+  const grantConsent = await fetch(base + "/api/browser-extension/promotion-consent", {
+    method: "PUT", headers, body: JSON.stringify({ granted: true, policyVersion: "v1" })
+  });
+  assert.equal(grantConsent.status, 200);
+  assert.equal((await grantConsent.json()).granted, true);
+  const revokeConsent = await fetch(base + "/api/browser-extension/promotion-consent", {
+    method: "PUT", headers, body: JSON.stringify({ granted: false, policyVersion: "v1" })
+  });
+  assert.equal(revokeConsent.status, 200);
+  assert.equal((await revokeConsent.json()).granted, false);
+  const revokeDevice = await fetch(base + "/api/browser-extension/devices/" + enrolledDevice.id, {
+    method: "DELETE", headers
+  });
+  assert.equal(revokeDevice.status, 200);
+  const listedAfterRevoke = await fetch(base + "/api/browser-extension/devices", { headers });
+  assert.equal((await listedAfterRevoke.json()).devices[0].status, "revoked");
   const invalidDcrRegistration = await fetch(base + "/oauth/register", {
     method: "POST", headers: { "content-type": "application/json" },
     body: JSON.stringify({ client_name: "Invalid MCP Client", token_endpoint_auth_method: "none" })
