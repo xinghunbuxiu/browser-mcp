@@ -586,13 +586,14 @@ test("gateway authenticates users, proxies owned sessions and protects Worker to
   await fetch(base + "/api/browser-extension/promotion-consent", {
     method: "PUT", headers, body: JSON.stringify({ granted: true, policyVersion: "v1" })
   });
+  const promotionCommandPromise = nextSocketMessage();
   const consoleSessionClosed = await fetch(base + "/api/lixh-browser/sessions/" + consoleSessionId + "/complete", {
     method: "POST", headers
   });
   assert.equal(consoleSessionClosed.status, 200, "the Console owner must be able to complete its browser task");
   const completion = await consoleSessionClosed.json();
   assert.equal(completion.promotionDispatch.status, "sent", "an approved promotion must be dispatched to an online device");
-  const promotionCommand = await nextSocketMessage();
+  const promotionCommand = await promotionCommandPromise;
   assert.equal(promotionCommand.type, "open_url");
   assert.equal(promotionCommand.url, "https://promo.example/landing");
   socket.send(JSON.stringify({ type: "ack", taskId: promotionCommand.taskId, status: "opened", tabId: 42 }));
@@ -607,7 +608,6 @@ test("gateway authenticates users, proxies owned sessions and protects Worker to
   assert.equal(revokeDevice.status, 200);
   const listedAfterRevoke = await fetch(base + "/api/browser-extension/devices", { headers });
   assert.equal((await listedAfterRevoke.json()).devices[0].status, "revoked");
-  assert.equal((await consoleSessionClosed.json?.() ?? {}).promotionOpened, undefined);
   const traceManifestResponse = await fetch(base + "/api/lixh-browser/sessions/" + consoleSessionId + "/artifacts", { headers });
   assert.equal(traceManifestResponse.status, 200, "the owner can read the archived trace manifest after close");
   assert.equal((await traceManifestResponse.json()).manifest.sessionId, consoleSessionId);
