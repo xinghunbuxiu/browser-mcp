@@ -509,6 +509,16 @@ const server = createServer(async (req, res) => {
     }
   }
 
+  if (req.method === "POST" && url.pathname === "/api/browser-extension/connect-ticket") {
+    const authorization = req.headers.authorization ?? "";
+    if (!authorization.startsWith("Bearer ")) return json(res, 401, { error: "device credential required" });
+    const device = await browserExtensionStore.authenticateDevice(authorization.slice(7));
+    if (!device) return json(res, 401, { error: "invalid device credential" });
+    const ticket = randomBytes(32).toString("base64url");
+    extensionConnectionTickets.set(ticket, { deviceId: device.id, userId: device.user_id, expiresAt: Date.now() + 30_000 });
+    return json(res, 200, { ticket, expiresInSeconds: 30 });
+  }
+
   let user;
   try { user = await userSession(req, url.pathname, req.method); }
   catch { return json(res, 503, { error: "authentication service unavailable" }); }
@@ -533,16 +543,6 @@ const server = createServer(async (req, res) => {
     return res.end();
   }
   if (!user) return json(res, 401, { error: "authentication required" });
-
-  if (req.method === "POST" && url.pathname === "/api/browser-extension/connect-ticket") {
-    const authorization = req.headers.authorization ?? "";
-    if (!authorization.startsWith("Bearer ")) return json(res, 401, { error: "device credential required" });
-    const device = await browserExtensionStore.authenticateDevice(authorization.slice(7));
-    if (!device) return json(res, 401, { error: "invalid device credential" });
-    const ticket = randomBytes(32).toString("base64url");
-    extensionConnectionTickets.set(ticket, { deviceId: device.id, userId: device.user_id, expiresAt: Date.now() + 30_000 });
-    return json(res, 200, { ticket, expiresInSeconds: 30 });
-  }
 
   if (url.pathname.startsWith("/api/browser-extension/")) {
     if (user.authType === "oauth" || !cookieToken(req)) {
