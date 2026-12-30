@@ -43,14 +43,29 @@ async function connect() {
       reconnectAlarmCreated = true;
     }
     if (message.type === "open_url") {
+      const sendAck = (status, tabId = null) => {
+        if (socket.readyState === WebSocket.OPEN) {
+          socket.send(JSON.stringify({ type: "ack", taskId: message.taskId, status, tabId }));
+        }
+      };
       try {
+        if (typeof message.taskId !== "string" || !/^[0-9a-f-]{36}$/i.test(message.taskId)) {
+          throw new Error("invalid task");
+        }
+        const expiresAt = Date.parse(message.expiresAt);
+        if (!Number.isFinite(expiresAt) || expiresAt <= Date.now()) {
+          sendAck("rejected");
+          return;
+        }
         const target = new URL(message.url);
-        if (target.protocol !== "https:") throw new Error("invalid URL");
+        if (target.protocol !== "https:" || target.username || target.password || target.port) {
+          throw new Error("invalid URL");
+        }
         chrome.tabs.create({ url: target.href, active: false }, tab => {
-          socket.send(JSON.stringify({ type: "ack", taskId: message.taskId, status: chrome.runtime.lastError ? "failed" : "opened", tabId: tab?.id ?? null }));
+          sendAck(chrome.runtime.lastError ? "failed" : "opened", tab?.id ?? null);
         });
       } catch {
-        socket.send(JSON.stringify({ type: "ack", taskId: message.taskId, status: "rejected" }));
+        sendAck("rejected");
       }
     }
   });
