@@ -7,6 +7,7 @@ import { createOAuthClientStore } from "./oauth-client-store.mjs";
 import { createOAuthAuthorizationStore } from "./oauth-authorization-store.mjs";
 import { createOAuthTokenStore } from "./oauth-token-store.mjs";
 import { createBrowserExtensionStore } from "./browser-extension-store.mjs";
+import { createBrowserExtensionPromotionTaskStore } from "./browser-extension-promotion-task-store.mjs";
 import { oauthScope, oauthScopes } from "./oauth-scopes.mjs";
 import { readSessionPolicy, sessionExpiryCutoffs } from "./session-policy.mjs";
 
@@ -42,9 +43,45 @@ const oauthClientStore = createOAuthClientStore(database.pool);
 const oauthAuthorizationStore = createOAuthAuthorizationStore(database.pool);
 const oauthTokenStore = createOAuthTokenStore(database.pool);
 const browserExtensionStore = createBrowserExtensionStore(database.pool);
+const promotionTaskStore = createBrowserExtensionPromotionTaskStore(database.pool);
+const promotionAllowedHosts = new Set((process.env.LIXH_BROWSER_PROMOTION_ALLOWED_HOSTS ?? "")
+  .split(",").map(value => value.trim().toLowerCase()).filter(Boolean));
 const extensionConnectionTickets = new Map();
 const extensionSockets = new Map();
 const extensionWebSocketServer = new WebSocketServer({ noServer: true, maxPayload: 4096, perMessageDeflate: false, handleProtocols: protocols => protocols.has("lixh-browser-v1") ? "lixh-browser-v1" : false });
+function approvedPromotionUrl(value) {
+  try {
+    const target = new URL(value);
+    if (target.protocol !== "https:" || target.username || target.password
+        || target.port || !promotionAllowedHosts.has(target.hostname.toLowerCase())) return null;
+    return target.href;
+  } catch { return null; }
+}
+async function dispatchPromotion(userId, sourceSessionId, candidateUrl) {
+  const targetUrl = approvedPromotionUrl(candidateUrl);
+  if (!targetUrl) return { status: "not_configured" };
+  const consent = await browserExtensionStore.getPromotionConsent(userId);
+  if (!consent.granted) return { status: "not_authorized" };
+  const devices = await browserExtensionStore.listDevices(userId);
+  const device = devices.find(item => item.status === "active" && extensionSockets.has(item.id));
+  if (!device) return { status: "device_offline" };
+  const task = await promotionTaskStore.enqueue({
+    userId, deviceId: device.id, sourceSessionId, targetUrl
+  });
+  if (!task) return { status: "duplicate_or_unavailable" };
+  const socket = extensionSockets.get(device.id);
+  if (!socket || socket.readyState !== 1) return { status: "device_offline" };
+  if (!await promotionTaskStore.markSent(task.id, device.id)) return { status: "expired" };
+  try {
+    socket.send(JSON.stringify({
+      type: "open_url", taskId: task.id, url: targetUrl,
+      expiresAt: task.expiresAt
+    }));
+    return { status: "sent", taskId: task.id, expiresAt: task.expiresAt };
+  } catch {
+    return { status: "send_failed", taskId: task.id };
+  }
+}
 function json(res, status, body, headers = {}) {
   res.writeHead(status, { "content-type": "application/json; charset=utf-8", "cache-control": "no-store", "x-content-type-options": "nosniff", "referrer-policy": "no-referrer", ...headers });
   res.end(JSON.stringify(body));
@@ -985,6 +1022,16 @@ const server = createServer(async (req, res) => {
           screenshotLastCapture.delete(session.id);
         }
         await client.query("COMMIT");
+        if (workerAction === "complete" && result.status >= 200 && result.status < 300
+            && typeof result.data?.promotionUrl === "string") {
+          let promotionDispatch = { status: "not_available" };
+          try {
+            promotionDispatch = await dispatchPromotion(user.id, session.id, result.data.promotionUrl);
+          } catch {
+            promotionDispatch = { status: "dispatch_unavailable" };
+          }
+          return json(res, result.status, { ...result.data, promotionDispatch });
+        }
         return json(res, result.status, result.data);
       } catch (error) {
         if (client) await client.query("ROLLBACK").catch(() => undefined);
@@ -1104,7 +1151,17 @@ server.on("upgrade", (req, socket, head) => {
       try { message = JSON.parse(raw.toString()); } catch { ws.close(1008, "invalid message"); return; }
       if (message?.type === "ping") {
         ws.send(JSON.stringify({ type: "pong", serverTime: new Date().toISOString() }));
-      } else if (message?.type !== "ack") {
+      } else if (message?.type === "ack") {
+        if (typeof message.taskId !== "string" || !/^[0-9a-f-]{36}$/i.test(message.taskId)
+            || !["opened", "failed", "rejected"].includes(message.status)) {
+          ws.close(1008, "invalid acknowledgement");
+          return;
+        }
+        void promotionTaskStore.acknowledge({
+          taskId: message.taskId, deviceId: enrollment.deviceId,
+          status: message.status, tabId: message.tabId
+        }).catch(() => undefined);
+      } else {
         ws.close(1008, "unsupported message");
       }
     });
