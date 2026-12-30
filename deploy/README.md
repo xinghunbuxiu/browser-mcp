@@ -35,6 +35,10 @@ Before relying on a single-host deployment, configure encrypted off-host backups
 
 Follow [secret-rotation.md](secret-rotation.md) for PostgreSQL, Gateway–Runtime token, confidential OAuth client and account password rotation procedures.
 
+## Browser extension rollout
+
+For the first Chrome/Edge device pairing, WebSocket connectivity, revocation and optional promotion test, follow [extension-deployment-and-test.md](../docs/extension-deployment-and-test.md). The extension is currently installed as an unpacked developer extension; it is not published to either browser store.
+
 ## End-to-end validation
 
 The GitHub Actions `deployment-e2e` job builds and starts this Compose stack with isolated CI secrets, then verifies:
