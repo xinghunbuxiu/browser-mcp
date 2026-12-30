@@ -19,6 +19,11 @@ jobs:
           node-version: 22
       - run: npm install --no-audit --no-fund
       - run: npm test
+      - name: Validate Chrome / Edge extension sources
+        run: |
+          node --check extension/service-worker.js
+          node --check extension/popup.js
+          node -e "JSON.parse(require('node:fs').readFileSync('extension/manifest.json', 'utf8'))"
 
   browser-runtime:
     runs-on: ubuntu-latest
