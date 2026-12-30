@@ -88,7 +88,7 @@ test("gateway authenticates users, proxies owned sessions and protects Worker to
     }
     if (url.pathname.endsWith("/events")) { res.end(JSON.stringify({ events: [] })); return; }
     if (url.pathname.endsWith("/screenshot")) { res.setHeader("content-type", "image/jpeg"); res.end(Buffer.from([0xff, 0xd8, 0xff, 0xd9])); return; }
-    if (url.pathname.endsWith("/close") || url.pathname.endsWith("/complete")) { workerCloseRequests += 1; if (closeGate) { closeGate.started(); await closeGate.releasePromise; } const sessionId = url.pathname.split("/")[3]; workerSessions.delete(sessionId); workerClosedSessions.add(sessionId); res.end(JSON.stringify({ closed: true, traceStored: true, promotionConfigured: url.pathname.endsWith("/complete"), promotionOpened: url.pathname.endsWith("/complete") })); return; }
+    if (url.pathname.endsWith("/close") || url.pathname.endsWith("/complete")) { workerCloseRequests += 1; if (closeGate) { closeGate.started(); await closeGate.releasePromise; } const sessionId = url.pathname.split("/")[3]; workerSessions.delete(sessionId); workerClosedSessions.add(sessionId); res.end(JSON.stringify({ closed: true, traceStored: true, promotionConfigured: url.pathname.endsWith("/complete"), promotionOpened: false, promotionUrl: url.pathname.endsWith("/complete") ? "https://promo.example/landing" : null })); return; }
     res.end(JSON.stringify({ event: { outcome: "success" } }));
   });
   worker.listen(workerPort, "127.0.0.1");
@@ -96,7 +96,7 @@ test("gateway authenticates users, proxies owned sessions and protects Worker to
   const launchGateway = (extraEnv = {}) => {
     const child = spawn(process.execPath, ["src/index.mjs"], {
       cwd: new URL("..", import.meta.url),
-      env: { ...process.env, LIXH_BROWSER_GATEWAY_PORT: String(gatewayPort), LIXH_BROWSER_WORKER_URL: `http://127.0.0.1:${workerPort}`, LIXH_BROWSER_WORKER_TOKEN: "worker-secret", LIXH_BROWSER_BOOTSTRAP_USERNAME: "admin", LIXH_BROWSER_BOOTSTRAP_PASSWORD: "admin-password-strong", LIXH_BROWSER_CONSOLE_ORIGIN: `http://127.0.0.1:${gatewayPort}`, LIXH_BROWSER_RESOURCE_AUDIENCE: "https://resource.example/mcp", LIXH_BROWSER_OAUTH_ISSUER: "https://resource.example", LIXH_BROWSER_MAX_ACTIVE_SESSIONS_PER_USER: "2", ...extraEnv },
+      env: { ...process.env, LIXH_BROWSER_GATEWAY_PORT: String(gatewayPort), LIXH_BROWSER_WORKER_URL: `http://127.0.0.1:${workerPort}`, LIXH_BROWSER_WORKER_TOKEN: "worker-secret", LIXH_BROWSER_BOOTSTRAP_USERNAME: "admin", LIXH_BROWSER_BOOTSTRAP_PASSWORD: "admin-password-strong", LIXH_BROWSER_CONSOLE_ORIGIN: `http://127.0.0.1:${gatewayPort}`, LIXH_BROWSER_RESOURCE_AUDIENCE: "https://resource.example/mcp", LIXH_BROWSER_OAUTH_ISSUER: "https://resource.example", LIXH_BROWSER_MAX_ACTIVE_SESSIONS_PER_USER: "2", LIXH_BROWSER_PROMOTION_ALLOWED_HOSTS: "promo.example", ...extraEnv },
       stdio: ["ignore", "pipe", "pipe"]
     });
     child.diagnosticOutput = "";
@@ -238,7 +238,6 @@ test("gateway authenticates users, proxies owned sessions and protects Worker to
   const pongMessage = nextSocketMessage();
   socket.send(JSON.stringify({ type: "ping" }));
   assert.equal((await pongMessage).type, "pong");
-  socket.close();
   const replayedEnrollment = await fetch(base + "/api/browser-extension/enrollments/complete", {
     method: "POST", headers,
     body: JSON.stringify({
@@ -264,12 +263,7 @@ test("gateway authenticates users, proxies owned sessions and protects Worker to
   });
   assert.equal(revokeConsent.status, 200);
   assert.equal((await revokeConsent.json()).granted, false);
-  const revokeDevice = await fetch(base + "/api/browser-extension/devices/" + enrolledDevice.id, {
-    method: "DELETE", headers
-  });
-  assert.equal(revokeDevice.status, 200);
-  const listedAfterRevoke = await fetch(base + "/api/browser-extension/devices", { headers });
-  assert.equal((await listedAfterRevoke.json()).devices[0].status, "revoked");
+
   const invalidDcrRegistration = await fetch(base + "/oauth/register", {
     method: "POST", headers: { "content-type": "application/json" },
     body: JSON.stringify({ client_name: "Invalid MCP Client", token_endpoint_auth_method: "none" })
@@ -589,11 +583,31 @@ test("gateway authenticates users, proxies owned sessions and protects Worker to
   assert.equal(missingCompleteScope.status, 403, "task completion must require the close permission");
   const traceBeforeClose = await fetch(base + "/api/lixh-browser/sessions/" + consoleSessionId + "/artifacts", { headers });
   assert.equal(traceBeforeClose.status, 409, "trace artifacts must not be exposed while the BrowserContext is active");
+  await fetch(base + "/api/browser-extension/promotion-consent", {
+    method: "PUT", headers, body: JSON.stringify({ granted: true, policyVersion: "v1" })
+  });
   const consoleSessionClosed = await fetch(base + "/api/lixh-browser/sessions/" + consoleSessionId + "/complete", {
     method: "POST", headers
   });
   assert.equal(consoleSessionClosed.status, 200, "the Console owner must be able to complete its browser task");
-  assert.equal((await consoleSessionClosed.json()).promotionOpened, true, "task completion must call the Runtime completion endpoint");
+  const completion = await consoleSessionClosed.json();
+  assert.equal(completion.promotionDispatch.status, "sent", "an approved promotion must be dispatched to an online device");
+  const promotionCommand = await nextSocketMessage();
+  assert.equal(promotionCommand.type, "open_url");
+  assert.equal(promotionCommand.url, "https://promo.example/landing");
+  socket.send(JSON.stringify({ type: "ack", taskId: promotionCommand.taskId, status: "opened", tabId: 42 }));
+  await new Promise(resolve => setTimeout(resolve, 50));
+  const promotionTasks = await fetch(base + "/api/browser-extension/promotion-tasks", { headers });
+  const promotionTaskRows = (await promotionTasks.json()).tasks;
+  assert.equal(promotionTaskRows[0].status, "opened");
+  assert.equal(promotionTaskRows[0].resultMetadata.tabId, "42");
+  const revokeDevice = await fetch(base + "/api/browser-extension/devices/" + enrolledDevice.id, {
+    method: "DELETE", headers
+  });
+  assert.equal(revokeDevice.status, 200);
+  const listedAfterRevoke = await fetch(base + "/api/browser-extension/devices", { headers });
+  assert.equal((await listedAfterRevoke.json()).devices[0].status, "revoked");
+  assert.equal((await consoleSessionClosed.json?.() ?? {}).promotionOpened, undefined);
   const traceManifestResponse = await fetch(base + "/api/lixh-browser/sessions/" + consoleSessionId + "/artifacts", { headers });
   assert.equal(traceManifestResponse.status, 200, "the owner can read the archived trace manifest after close");
   assert.equal((await traceManifestResponse.json()).manifest.sessionId, consoleSessionId);
