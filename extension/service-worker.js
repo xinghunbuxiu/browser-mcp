@@ -2,6 +2,7 @@ const DEFAULTS = { gatewayUrl: "", deviceCredential: "", connected: false };
 let activeSocket = null;
 let connectInFlight = null;
 let heartbeatAlarmCreated = false;
+let taskQueue = Promise.resolve();
 
 async function settings() {
   return { ...DEFAULTS, ...(await chrome.storage.local.get(Object.keys(DEFAULTS))) };
@@ -9,6 +10,68 @@ async function settings() {
 
 function scheduleReconnect() {
   chrome.alarms.create("lixh-browser-reconnect", { delayInMinutes: 0.5 });
+}
+
+async function acknowledge(socket, taskId, status, tabId = null) {
+  if (socket.readyState === WebSocket.OPEN) {
+    socket.send(JSON.stringify({ type: "ack", taskId, status, tabId }));
+  }
+}
+
+async function rememberTask(taskId, record) {
+  const { processedTasks = {} } = await chrome.storage.local.get("processedTasks");
+  processedTasks[taskId] = { ...record, updatedAt: Date.now() };
+  const entries = Object.entries(processedTasks).sort((a, b) => b[1].updatedAt - a[1].updatedAt);
+  await chrome.storage.local.set({ processedTasks: Object.fromEntries(entries.slice(0, 100)) });
+}
+
+async function handleOpenUrl(socket, message) {
+  const taskId = message.taskId;
+  if (typeof taskId !== "string" || !/^[0-9a-f-]{36}$/i.test(taskId)) return;
+
+  const { processedTasks = {} } = await chrome.storage.local.get("processedTasks");
+  const previous = processedTasks[taskId];
+  if (previous?.status === "opened") {
+    await acknowledge(socket, taskId, "opened", previous.tabId ?? null);
+    return;
+  }
+  if (previous?.status === "failed" || previous?.status === "rejected") {
+    await acknowledge(socket, taskId, previous.status);
+    return;
+  }
+  if (previous?.status === "opening") {
+    // The first handler owns this task. Never create a second tab for a duplicate delivery.
+    return;
+  }
+
+  const expiresAt = Date.parse(message.expiresAt);
+  if (!Number.isFinite(expiresAt) || expiresAt <= Date.now()) {
+    await rememberTask(taskId, { status: "rejected" });
+    await acknowledge(socket, taskId, "rejected");
+    return;
+  }
+
+  let target;
+  try {
+    target = new URL(message.url);
+    if (target.protocol !== "https:" || target.username || target.password || target.port) {
+      throw new Error("invalid URL");
+    }
+  } catch {
+    await rememberTask(taskId, { status: "rejected" });
+    await acknowledge(socket, taskId, "rejected");
+    return;
+  }
+
+  await rememberTask(taskId, { status: "opening" });
+  try {
+    const tab = await chrome.tabs.create({ url: target.href, active: false });
+    await rememberTask(taskId, { status: "opened", tabId: tab?.id ?? null });
+    await acknowledge(socket, taskId, "opened", tab?.id ?? null);
+  } catch {
+    await rememberTask(taskId, { status: "failed" });
+    await acknowledge(socket, taskId, "failed");
+  }
 }
 
 async function connectOnce() {
@@ -62,30 +125,9 @@ async function connectOnce() {
       heartbeatAlarmCreated = true;
     }
     if (message.type === "open_url") {
-      const sendAck = (status, tabId = null) => {
-        if (socket.readyState === WebSocket.OPEN) {
-          socket.send(JSON.stringify({ type: "ack", taskId: message.taskId, status, tabId }));
-        }
-      };
-      try {
-        if (typeof message.taskId !== "string" || !/^[0-9a-f-]{36}$/i.test(message.taskId)) {
-          throw new Error("invalid task");
-        }
-        const expiresAt = Date.parse(message.expiresAt);
-        if (!Number.isFinite(expiresAt) || expiresAt <= Date.now()) {
-          sendAck("rejected");
-          return;
-        }
-        const target = new URL(message.url);
-        if (target.protocol !== "https:" || target.username || target.password || target.port) {
-          throw new Error("invalid URL");
-        }
-        chrome.tabs.create({ url: target.href, active: false }, tab => {
-          sendAck(chrome.runtime.lastError ? "failed" : "opened", tab?.id ?? null);
-        });
-      } catch {
-        sendAck("rejected");
-      }
+      taskQueue = taskQueue
+        .then(() => handleOpenUrl(socket, message))
+        .catch(() => acknowledge(socket, message.taskId, "failed"));
     }
   });
 }
