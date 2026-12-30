@@ -3,11 +3,25 @@ const challengeInput = document.querySelector("#challenge");
 const status = document.querySelector("#status");
 const pairButton = document.querySelector("#pair");
 
-async function load() {
-  const saved = await chrome.storage.local.get(["gatewayUrl", "deviceCredential"]);
-  gatewayInput.value = saved.gatewayUrl || "";
-  status.textContent = saved.deviceCredential ? "已保存设备凭证，正在连接后台。" : "尚未绑定";
+async function renderStatus() {
+  const saved = await chrome.storage.local.get(["deviceCredential", "connected", "connectionError"]);
+  if (!saved.deviceCredential) status.textContent = "尚未绑定";
+  else if (saved.connectionError) status.textContent = saved.connectionError;
+  else status.textContent = saved.connected ? "已连接到 Gateway" : "已绑定，正在连接后台。";
 }
+
+async function load() {
+  const saved = await chrome.storage.local.get(["gatewayUrl"]);
+  gatewayInput.value = saved.gatewayUrl || "";
+  await renderStatus();
+}
+
+chrome.storage.onChanged.addListener(changes => {
+  if (changes.connected || changes.connectionError || changes.deviceCredential) {
+    void renderStatus();
+  }
+});
+
 pairButton.addEventListener("click", async () => {
   pairButton.disabled = true;
   status.textContent = "正在绑定…";
@@ -27,7 +41,7 @@ pairButton.addEventListener("click", async () => {
     });
     const result = await response.json().catch(() => ({}));
     if (!response.ok) throw new Error(result.error || "绑定失败");
-    await chrome.storage.local.set({ gatewayUrl: gateway.origin, deviceCredential: credential, connected: false });
+    await chrome.storage.local.set({ gatewayUrl: gateway.origin, deviceCredential: credential, connected: false, connectionError: "" });
     status.textContent = "设备绑定成功，正在连接后台。";
     challengeInput.value = "";
     await chrome.runtime.sendMessage({ type: "connect" }).catch(() => undefined);
