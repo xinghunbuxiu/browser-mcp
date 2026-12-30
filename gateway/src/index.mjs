@@ -635,6 +635,15 @@ const server = createServer(async (req, res) => {
         return json(res, 503, { error: "consent status unavailable" });
       }
     }
+    if (req.method === "GET" && url.pathname === "/api/browser-extension/promotion-tasks") {
+      try {
+        const requested = Number(url.searchParams.get("limit") ?? 50);
+        const limit = Number.isInteger(requested) ? Math.min(Math.max(requested, 1), 100) : 50;
+        return json(res, 200, { tasks: await promotionTaskStore.listRecent(user.id, limit) });
+      } catch {
+        return json(res, 503, { error: "promotion task history unavailable" });
+      }
+    }
     if (req.method === "PUT" && url.pathname === "/api/browser-extension/promotion-consent") {
       try {
         const body = await bodyJson(req);
