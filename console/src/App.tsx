@@ -182,10 +182,11 @@ export default function App() {
           setNotice("上次浏览会话已丢失，无法恢复原页面。请创建新会话继续使用。");
         }
         await refreshArchives(1).catch(() => setNotice("历史归档暂时无法读取"));
+        await refreshExtensionDevices().catch(() => setNotice("扩展设备信息暂时无法读取"));
       }
     }).catch(() => setAuthenticated(false));
   }, []);
-  async function login(e: FormEvent) { e.preventDefault(); await run(async () => { await request("/auth/login", { method: "POST", body: JSON.stringify({ username, password }) }); setPassword(""); if (authorizationReturnTo) { window.location.replace(authorizationReturnTo); return; } setAuthenticated(true); await refreshArchives(1); setNotice("登录成功"); }); }
+  async function login(e: FormEvent) { e.preventDefault(); await run(async () => { await request("/auth/login", { method: "POST", body: JSON.stringify({ username, password }) }); setPassword(""); if (authorizationReturnTo) { window.location.replace(authorizationReturnTo); return; } setAuthenticated(true); await refreshArchives(1); await refreshExtensionDevices(); setNotice("登录成功"); }); }
   async function changePassword(e: FormEvent) {
     e.preventDefault();
     if (newPassword !== confirmNewPassword) { setNotice("两次输入的新密码不一致"); return; }
