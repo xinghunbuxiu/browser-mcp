@@ -618,6 +618,11 @@ const server = createServer(async (req, res) => {
     if (req.method === "DELETE" && deviceMatch) {
       try {
         const revoked = await browserExtensionStore.revokeDevice(user.id, deviceMatch[1]);
+        if (revoked) {
+          const socket = extensionSockets.get(deviceMatch[1]);
+          if (socket) socket.close(1008, "device revoked");
+          extensionSockets.delete(deviceMatch[1]);
+        }
         return revoked ? json(res, 200, { revoked: true }) : json(res, 404, { error: "device not found" });
       } catch {
         return json(res, 503, { error: "device revocation unavailable" });
@@ -1173,6 +1178,7 @@ server.on("upgrade", (req, socket, head) => {
 const extensionTicketCleanup = setInterval(() => {
   const now = Date.now();
   for (const [ticket, value] of extensionConnectionTickets) if (value.expiresAt <= now) extensionConnectionTickets.delete(ticket);
+  void promotionTaskStore.expireQueued().catch(() => undefined);
 }, 10_000);
 extensionTicketCleanup.unref();
 
