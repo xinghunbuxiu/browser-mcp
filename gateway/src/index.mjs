@@ -493,6 +493,22 @@ const server = createServer(async (req, res) => {
     }
   }
 
+  if (req.method === "POST" && url.pathname === "/api/browser-extension/enrollments/complete") {
+    try {
+      const body = await bodyJson(req);
+      const device = await browserExtensionStore.completeEnrollment({
+        challenge: body.challenge,
+        browserFamily: body.browserFamily,
+        extensionVersion: body.extensionVersion,
+        credential: body.credential
+      });
+      return json(res, 201, { device });
+    } catch (error) {
+      const validation = ["invalid_enrollment", "invalid_browser_family", "invalid_extension_version", "invalid_device_credential"].includes(error.message);
+      return json(res, validation ? 400 : 503, { error: validation ? error.message : "device enrollment unavailable" });
+    }
+  }
+
   let user;
   try { user = await userSession(req, url.pathname, req.method); }
   catch { return json(res, 503, { error: "authentication service unavailable" }); }
