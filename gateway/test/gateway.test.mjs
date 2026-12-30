@@ -213,6 +213,32 @@ test("gateway authenticates users, proxies owned sessions and protects Worker to
   assert.equal(enrolled.status, 201);
   const enrolledDevice = (await enrolled.json()).device;
   assert.equal(enrolledDevice.browser_family, "chrome");
+  const connectionTicketResponse = await fetch(base + "/api/browser-extension/connect-ticket", {
+    method: "POST", headers: { authorization: "Bearer " + deviceCredential }
+  });
+  assert.equal(connectionTicketResponse.status, 200);
+  const { ticket } = await connectionTicketResponse.json();
+  const socket = new WebSocket(base.replace(/^http/, "ws") + "/api/browser-extension/connect", [
+    "lixh-browser-v1", "lixh-ticket." + ticket
+  ]);
+  const nextSocketMessage = () => new Promise((resolve, reject) => {
+    const timeout = setTimeout(() => reject(new Error("extension websocket message timeout")), 3000);
+    socket.addEventListener("message", event => {
+      clearTimeout(timeout);
+      resolve(JSON.parse(event.data));
+    }, { once: true });
+    socket.addEventListener("error", () => { clearTimeout(timeout); reject(new Error("extension websocket failed")); }, { once: true });
+  });
+  const connectedMessage = nextSocketMessage();
+  await new Promise((resolve, reject) => {
+    socket.addEventListener("open", resolve, { once: true });
+    socket.addEventListener("error", reject, { once: true });
+  });
+  assert.equal((await connectedMessage).type, "connected");
+  const pongMessage = nextSocketMessage();
+  socket.send(JSON.stringify({ type: "ping" }));
+  assert.equal((await pongMessage).type, "pong");
+  socket.close();
   const replayedEnrollment = await fetch(base + "/api/browser-extension/enrollments/complete", {
     method: "POST", headers,
     body: JSON.stringify({
