@@ -63,7 +63,7 @@ docker run -d --name "$restore_db" \
 
 ready=0
 for attempt in $(seq 1 60); do
-  if docker exec "$restore_db" pg_isready -U postgres -d restore_validation >/dev/null 2>&1; then
+  if docker exec "$restore_db" psql -U postgres -d restore_validation -Atc "SELECT 1" >/dev/null 2>&1; then
     ready=1
     break
   fi
