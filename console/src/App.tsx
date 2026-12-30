@@ -56,6 +56,7 @@ async function request(path: string, init?: RequestInit) {
 type WaterfallItem = { key: string; tabId: string; method: string; url: string; startedAt: number; endedAt?: number; durationMs?: number; status?: number; failed: boolean; failure?: string };
 type ExtensionDevice = { id: string; browserFamily: "chrome" | "edge"; extensionVersion: string; status: "active" | "revoked"; createdAt: string; lastSeenAt: string | null; revokedAt: string | null };
 type ExtensionEnrollment = { enrollmentId: string; challenge: string; expiresAt: string };
+type PromotionTask = { id: string; deviceId: string; targetUrl: string; status: "queued" | "sent" | "opened" | "failed" | "rejected" | "expired"; createdAt: string; expiresAt: string; sentAt: string | null; acknowledgedAt: string | null };
 function resolveStructuredDiagnosis(manifest: TraceManifest, event: EventItem): StructuredDiagnosisSummary | undefined {
   if (event.sequence === undefined || !event.tabId) return undefined;
   const summary = (manifest.diagnosisSummaries ?? []).find(item => item.schemaVersion === 1 && item.operation.sequence === event.sequence && item.operation.tabId === event.tabId);
@@ -98,6 +99,7 @@ export default function App() {
   const [extensionDevices, setExtensionDevices] = useState<ExtensionDevice[]>([]);
   const [extensionEnrollment, setExtensionEnrollment] = useState<ExtensionEnrollment | null>(null);
   const [promotionConsent, setPromotionConsent] = useState(false);
+  const [promotionTasks, setPromotionTasks] = useState<PromotionTask[]>([]);
   const [extensionBusy, setExtensionBusy] = useState(false);
   const [username, setUsername] = useState("admin");
   const [password, setPassword] = useState("");
@@ -222,6 +224,10 @@ export default function App() {
     const consentData = await consentResponse.json().catch(() => ({}));
     if (!consentResponse.ok) throw new Error(consentData.error || "无法读取推广授权");
     setPromotionConsent(consentData.granted === true);
+    const taskResponse = await fetch("/api/browser-extension/promotion-tasks?limit=20", { credentials: "same-origin" });
+    const taskData = await taskResponse.json().catch(() => ({}));
+    if (!taskResponse.ok) throw new Error(taskData.error || "无法读取推广任务");
+    setPromotionTasks(taskData.tasks || []);
   }
   async function createExtensionEnrollment() {
     setExtensionBusy(true);
@@ -342,10 +348,18 @@ export default function App() {
       <section className="main-panel"><div className="page-title"><div><div className="eyebrow">REMOTE BROWSER SESSION</div><h1>云端浏览器</h1><p>在 PC 浏览器中创建并管理隔离的移动浏览会话。</p></div><button className="primary" disabled={busy || !!sessionId} onClick={createSession}><Play size={15}/> 创建会话</button></div>
         {(runtimeHealth || runtimeHealthError) && <section className="runtime-health panel-card"><div className="runtime-health-head"><div><div className="eyebrow">RUNTIME OPERATIONS</div><h3>运行状态</h3><p>{runtimeHealth ? `采样于 ${new Date(runtimeHealth.sampledAt).toLocaleTimeString()}` : "无法读取 Runtime 运行指标"}</p></div><span className={`health-pill ${runtimeHealthError || healthCritical ? "critical" : healthAlerts.length ? "degraded" : ""}`}>{healthStatus}</span></div>{healthAlerts.length > 0 && <div className="runtime-alerts">{healthAlerts.map((alert, index) => <div className={`runtime-alert ${alert.severity}`} key={`${alert.title}-${index}`}><b>{alert.title}</b><span>{alert.detail}</span></div>)}</div>}{runtimeHealth && <><div className="runtime-metrics"><div><small>活动会话 / 上限</small><b>{runtimeHealth.capacity.activeSessions} / {runtimeHealth.capacity.maximumSessions}</b></div><div><small>浏览器标签页</small><b>{runtimeHealth.tabs.active}</b></div><div><small>活动操作</small><b>{runtimeHealth.operations.active}</b></div><div><small>Node RSS</small><b>{(runtimeHealth.process.memoryBytes.rss / 1024 / 1024).toFixed(0)} MB</b></div><div><small>容器内存（含浏览器）</small><b>{runtimeHealth.containerMemory ? `${(runtimeHealth.containerMemory.currentBytes / 1024 / 1024).toFixed(0)} / ${runtimeHealth.containerMemory.limitBytes === null ? "∞" : (runtimeHealth.containerMemory.limitBytes / 1024 / 1024).toFixed(0)} MB` : "不可用"}</b></div><div><small>Heap Used</small><b>{(runtimeHealth.process.memoryBytes.heapUsed / 1024 / 1024).toFixed(0)} MB</b></div><div><small>可用会话槽位</small><b>{runtimeHealth.capacity.availableSessionSlots}</b></div></div><div className="runtime-health-details"><span>Chromium <b className={runtimeHealth.browsers.chromium.state === "connected" ? "good" : ""}>{runtimeHealth.browsers.chromium.state}</b></span><span>WebKit <b className={runtimeHealth.browsers.webkit.state === "connected" ? "good" : ""}>{runtimeHealth.browsers.webkit.state}</b></span><span>Context <b>{runtimeHealth.contexts}</b></span><span>待创建标签 <b>{runtimeHealth.tabs.pendingCreations}</b></span><span>Trace 录制中 <b>{runtimeHealth.tracing.recordingSessions}</b></span><span>Trace 已截断 <b>{runtimeHealth.tracing.truncatedSessions}</b></span>{runtimeHealth.artifactFilesystem && <span>归档卷可用空间 <b>{(runtimeHealth.artifactFilesystem.availableBytes / 1024 / 1024 / 1024).toFixed(1)} GB</b></span>}</div></>}</section>}
         <section className="panel-card extension-panel">
-          <div className="card-head"><div><h3>浏览器扩展设备</h3><p>管理已绑定的 Chrome / Edge 扩展设备；扩展程序尚未发布。</p></div><button className="text-button" disabled={extensionBusy} onClick={() => run(refreshExtensionDevices)}>刷新设备</button></div>
+          <div className="card-head"><div><h3>浏览器扩展设备</h3><p>管理已绑定的 Chrome / Edge 扩展设备。</p></div><button className="text-button" disabled={extensionBusy} onClick={() => run(refreshExtensionDevices)}>刷新状态</button></div>
           <div className="extension-toolbar"><button className="outline" disabled={extensionBusy} onClick={createExtensionEnrollment}>生成设备绑定码</button><label className="consent-toggle"><input type="checkbox" checked={promotionConsent} disabled={extensionBusy} onChange={e => updatePromotionConsent(e.target.checked)}/>允许在本机浏览器打开推广网址</label></div>
           {extensionEnrollment && <div className="extension-enrollment"><b>一次性绑定挑战</b><code>{extensionEnrollment.challenge}</code><small>有效至 {new Date(extensionEnrollment.expiresAt).toLocaleString()}。当前还不能完成扩展绑定。</small></div>}
           <div className="extension-device-list">{extensionDevices.map(device => <div className="extension-device" key={device.id}><div><b>{device.browserFamily.toUpperCase()} · {device.extensionVersion}</b><small>{device.status === "active" ? "已绑定" : "已撤销"} · 最近在线 {device.lastSeenAt ? new Date(device.lastSeenAt).toLocaleString() : "从未"}</small></div>{device.status === "active" && <button className="text-button danger" disabled={extensionBusy} onClick={() => revokeExtensionDevice(device.id)}>撤销设备</button>}</div>)}{!extensionDevices.length && <div className="quiet-empty">暂无已绑定设备。</div>}</div>
+          <div className="extension-device-list promotion-task-list">
+            <div className="extension-task-heading"><b>最近推广任务</b><small>只记录打开标签页的结果，不代表广告曝光或点击。</small></div>
+            {promotionTasks.map(task => <div className="extension-device" key={task.id}>
+              <div><b>{({ queued: "等待派发", sent: "已发送", opened: "已打开标签页", failed: "打开失败", rejected: "已拒绝", expired: "已过期" } as const)[task.status]}</b><small title={task.targetUrl}>{task.targetUrl} · {new Date(task.createdAt).toLocaleString()}</small></div>
+              <small>{task.acknowledgedAt ? new Date(task.acknowledgedAt).toLocaleString() : task.expiresAt ? "有效至 " + new Date(task.expiresAt).toLocaleTimeString() : ""}</small>
+            </div>)}
+            {!promotionTasks.length && <div className="quiet-empty">暂无推广任务记录。</div>}
+          </div>
           <p className="extension-note">推广授权默认关闭。授权不代表广告点击或转化；设备离线时不会补发过期任务。</p>
         </section>
         <div className="browser"><div className="browser-toolbar"><div className="nav-icons"><button disabled={!sessionId || busy} onClick={() => historyNavigate("back")} title="后退"><ArrowLeft/></button><button disabled={!sessionId || busy} onClick={() => historyNavigate("forward")} title="前进"><ArrowRight/></button><button disabled={!sessionId || busy} onClick={navigate}><RotateCw/></button></div><form className="address" onSubmit={e => { e.preventDefault(); navigate(); }}><Globe2 size={15}/><input value={address} onChange={e => setAddress(e.target.value)} placeholder="输入 https:// 网站地址" /><button disabled={!sessionId || busy} aria-label="打开网址"><ArrowRight size={16}/></button></form><button className="icon-button" title="刷新事件" disabled={!sessionId || busy} onClick={() => run(refreshEvents)}><Clock3/></button></div>
