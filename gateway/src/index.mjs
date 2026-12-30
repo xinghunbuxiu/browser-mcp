@@ -622,6 +622,9 @@ const server = createServer(async (req, res) => {
           const socket = extensionSockets.get(deviceMatch[1]);
           if (socket) socket.close(1008, "device revoked");
           extensionSockets.delete(deviceMatch[1]);
+          for (const [ticket, enrollment] of extensionConnectionTickets) {
+            if (enrollment.deviceId === deviceMatch[1]) extensionConnectionTickets.delete(ticket);
+          }
         }
         return revoked ? json(res, 200, { revoked: true }) : json(res, 404, { error: "device not found" });
       } catch {
@@ -1158,6 +1161,8 @@ server.on("upgrade", (req, socket, head) => {
   }
   extensionConnectionTickets.delete(ticket);
   extensionWebSocketServer.handleUpgrade(req, socket, head, ws => {
+    const previousSocket = extensionSockets.get(enrollment.deviceId);
+    if (previousSocket && previousSocket !== ws) previousSocket.close(1000, "connection replaced");
     extensionSockets.set(enrollment.deviceId, ws);
     ws.send(JSON.stringify({ type: "connected", deviceId: enrollment.deviceId, serverTime: new Date().toISOString() }));
     ws.on("message", raw => {
