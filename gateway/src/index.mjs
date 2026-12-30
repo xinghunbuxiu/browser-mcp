@@ -4,6 +4,7 @@ import { createAuthStore, authSessionLifetimeSeconds } from "./auth-store.mjs";
 import { createOAuthClientStore } from "./oauth-client-store.mjs";
 import { createOAuthAuthorizationStore } from "./oauth-authorization-store.mjs";
 import { createOAuthTokenStore } from "./oauth-token-store.mjs";
+import { createBrowserExtensionStore } from "./browser-extension-store.mjs";
 import { oauthScope, oauthScopes } from "./oauth-scopes.mjs";
 import { readSessionPolicy, sessionExpiryCutoffs } from "./session-policy.mjs";
 
@@ -38,6 +39,7 @@ const authStore = createAuthStore(database.pool);
 const oauthClientStore = createOAuthClientStore(database.pool);
 const oauthAuthorizationStore = createOAuthAuthorizationStore(database.pool);
 const oauthTokenStore = createOAuthTokenStore(database.pool);
+const browserExtensionStore = createBrowserExtensionStore(database.pool);
 function json(res, status, body, headers = {}) {
   res.writeHead(status, { "content-type": "application/json; charset=utf-8", "cache-control": "no-store", "x-content-type-options": "nosniff", "referrer-policy": "no-referrer", ...headers });
   res.end(JSON.stringify(body));
@@ -510,6 +512,67 @@ const server = createServer(async (req, res) => {
     return res.end();
   }
   if (!user) return json(res, 401, { error: "authentication required" });
+
+  if (url.pathname.startsWith("/api/browser-extension/")) {
+    if (user.authType === "oauth" || !cookieToken(req)) {
+      return json(res, 403, { error: "console session required" });
+    }
+    if (req.method === "POST" && url.pathname === "/api/browser-extension/enrollments") {
+      try {
+        return json(res, 201, await browserExtensionStore.createEnrollment(user.id));
+      } catch {
+        return json(res, 503, { error: "device enrollment unavailable" });
+      }
+    }
+    if (req.method === "POST" && url.pathname === "/api/browser-extension/enrollments/complete") {
+      try {
+        const body = await bodyJson(req);
+        const device = await browserExtensionStore.completeEnrollment({
+          challenge: body.challenge,
+          browserFamily: body.browserFamily,
+          extensionVersion: body.extensionVersion,
+          credential: body.credential
+        });
+        return json(res, 201, { device });
+      } catch (error) {
+        const validation = ["invalid_enrollment", "invalid_browser_family", "invalid_extension_version", "invalid_device_credential"].includes(error.message);
+        return json(res, validation ? 400 : 503, { error: validation ? error.message : "device enrollment unavailable" });
+      }
+    }
+    if (req.method === "GET" && url.pathname === "/api/browser-extension/devices") {
+      try {
+        return json(res, 200, { devices: await browserExtensionStore.listDevices(user.id) });
+      } catch {
+        return json(res, 503, { error: "device inventory unavailable" });
+      }
+    }
+    const deviceMatch = url.pathname.match(/^\/api\/browser-extension\/devices\/([0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12})$/i);
+    if (req.method === "DELETE" && deviceMatch) {
+      try {
+        const revoked = await browserExtensionStore.revokeDevice(user.id, deviceMatch[1]);
+        return revoked ? json(res, 200, { revoked: true }) : json(res, 404, { error: "device not found" });
+      } catch {
+        return json(res, 503, { error: "device revocation unavailable" });
+      }
+    }
+    if (req.method === "GET" && url.pathname === "/api/browser-extension/promotion-consent") {
+      try {
+        return json(res, 200, await browserExtensionStore.getPromotionConsent(user.id));
+      } catch {
+        return json(res, 503, { error: "consent status unavailable" });
+      }
+    }
+    if (req.method === "PUT" && url.pathname === "/api/browser-extension/promotion-consent") {
+      try {
+        const body = await bodyJson(req);
+        return json(res, 200, await browserExtensionStore.setPromotionConsent(user.id, body.granted, body.policyVersion));
+      } catch (error) {
+        const validation = error.message === "invalid_consent" || error.message === "invalid_policy_version";
+        return json(res, validation ? 400 : 503, { error: validation ? error.message : "consent update unavailable" });
+      }
+    }
+    return json(res, 404, { error: "not found" });
+  }
   if (req.method === "POST" && url.pathname === "/api/auth/password") {
     if (!sameOrigin(req)) return json(res, 403, { error: "origin check failed" });
     if (!cookieToken(req) || user.authType === "oauth") return json(res, 401, { error: "console session required" });
@@ -579,7 +642,7 @@ const server = createServer(async (req, res) => {
       return json(res, 400, { error: error.message === "invalid_consent_request" ? error.message : "consent_request_failed" });
     }
   }
-  if ((url.pathname.startsWith("/api/lixh-browser/") || url.pathname.startsWith("/api/admin/") || url.pathname.startsWith("/oauth/")) && req.method !== "GET" && user.authType !== "oauth" && !sameOrigin(req)) return json(res, 403, { error: "origin check failed" });
+  if ((url.pathname.startsWith("/api/lixh-browser/") || url.pathname.startsWith("/api/admin/") || url.pathname.startsWith("/api/browser-extension/") || url.pathname.startsWith("/oauth/")) && req.method !== "GET" && user.authType !== "oauth" && !sameOrigin(req)) return json(res, 403, { error: "origin check failed" });
 
   if (url.pathname.startsWith("/api/admin/")) {
     if (user.role !== "admin") return json(res, 403, { error: "administrator permission required" });
