@@ -79,3 +79,13 @@ cd ../gateway && npm install && npm test
 The Gateway integration test requires `LIXH_BROWSER_DATABASE_URL`; the CI workflow provisions PostgreSQL and installs both packages.
 
 Do not expose the Worker or Gateway directly to the public internet. Deploy behind HTTPS and a trusted reverse proxy.
+
+## Browser extension promotion delivery
+
+The extension connection is a device-authenticated WebSocket. Promotion delivery is disabled unless all of the following are true: the user has explicitly granted the current promotion consent, an active enrolled device is connected, the Runtime returns a promotion URL, and the URL hostname exactly matches one of the comma-separated entries in `LIXH_BROWSER_PROMOTION_ALLOWED_HOSTS`. Matching is exact; wildcards, subdomains, non-HTTPS URLs, credentials and non-default ports are not accepted.
+
+Set `LIXH_BROWSER_PROMOTION_ALLOWED_HOSTS` on the Gateway to an explicit comma-separated list such as `promo.example.com,offers.example.net`. Leave it empty to disable extension promotion delivery. The Browser Runtime's `LIXH_BROWSER_PROMOTION_URL` must use one of those exact hosts. Do not use tracking redirects or URLs that can redirect to unapproved destinations.
+
+A completed Browser MCP task only offers a promotion dispatch; it does not itself open a page. Gateway creates a durable task with a two-minute expiry, sends `open_url` only to an online authorized device, and records the extension acknowledgement as `opened`, `failed` or `rejected`. `opened` means a tab was created; it does not prove an impression, click or conversion. Revoking promotion consent expires outstanding tasks. Users can inspect recent records at `GET /api/browser-extension/promotion-tasks` and revoke devices or consent in Console.
+
+The extension opens a new inactive tab. It does not read cookies, inspect existing tabs, inject scripts or interact with the destination page. If the device is offline, no task is queued for later delivery.
