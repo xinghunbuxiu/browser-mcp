@@ -1,0 +1,14 @@
+<!doctype html>
+<html lang="zh-CN">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Lixh Browser MCP</title><link rel="stylesheet" href="popup.css"></head>
+<body>
+  <main>
+    <h1>Lixh Browser MCP</h1>
+    <label>Gateway HTTPS 地址<input id="gateway" type="url" placeholder="https://browser.example.com"></label>
+    <label>控制台生成的绑定挑战<input id="challenge" type="text" autocomplete="off" spellcheck="false"></label>
+    <button id="pair">绑定此浏览器</button>
+    <p id="status" role="status">尚未绑定</p>
+  </main>
+  <script src="popup.js"></script>
+</body>
+</html>
