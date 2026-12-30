@@ -1,4 +1,6 @@
 import { createServer } from "node:http";
+import { WebSocketServer } from "ws";
+import { randomBytes } from "node:crypto";
 import { createDatabase } from "./database.mjs";
 import { createAuthStore, authSessionLifetimeSeconds } from "./auth-store.mjs";
 import { createOAuthClientStore } from "./oauth-client-store.mjs";
@@ -40,6 +42,9 @@ const oauthClientStore = createOAuthClientStore(database.pool);
 const oauthAuthorizationStore = createOAuthAuthorizationStore(database.pool);
 const oauthTokenStore = createOAuthTokenStore(database.pool);
 const browserExtensionStore = createBrowserExtensionStore(database.pool);
+const extensionConnectionTickets = new Map();
+const extensionSockets = new Map();
+const extensionWebSocketServer = new WebSocketServer({ noServer: true, maxPayload: 4096, perMessageDeflate: false, handleProtocols: protocols => protocols.has("lixh-browser-v1") ? "lixh-browser-v1" : false });
 function json(res, status, body, headers = {}) {
   res.writeHead(status, { "content-type": "application/json; charset=utf-8", "cache-control": "no-store", "x-content-type-options": "nosniff", "referrer-policy": "no-referrer", ...headers });
   res.end(JSON.stringify(body));
@@ -512,6 +517,16 @@ const server = createServer(async (req, res) => {
     return res.end();
   }
   if (!user) return json(res, 401, { error: "authentication required" });
+
+  if (req.method === "POST" && url.pathname === "/api/browser-extension/connect-ticket") {
+    const authorization = req.headers.authorization ?? "";
+    if (!authorization.startsWith("Bearer ")) return json(res, 401, { error: "device credential required" });
+    const device = await browserExtensionStore.authenticateDevice(authorization.slice(7));
+    if (!device) return json(res, 401, { error: "invalid device credential" });
+    const ticket = randomBytes(32).toString("base64url");
+    extensionConnectionTickets.set(ticket, { deviceId: device.id, userId: device.user_id, expiresAt: Date.now() + 30_000 });
+    return json(res, 200, { ticket, expiresInSeconds: 30 });
+  }
 
   if (url.pathname.startsWith("/api/browser-extension/")) {
     if (user.authType === "oauth" || !cookieToken(req)) {
@@ -1049,10 +1064,53 @@ const server = createServer(async (req, res) => {
 
 await database.migrate();
 await authStore.bootstrapAdministrator(bootstrapUsername, bootstrapPassword);
+server.on("upgrade", (req, socket, head) => {
+  let url;
+  try { url = new URL(req.url ?? "/", `http://${req.headers.host ?? "localhost"}`); }
+  catch { socket.destroy(); return; }
+  if (url.pathname !== "/api/browser-extension/connect") { socket.destroy(); return; }
+  const protocols = String(req.headers["sec-websocket-protocol"] ?? "").split(",").map(value => value.trim());
+  const ticketProtocol = protocols.find(value => value.startsWith("lixh-ticket."));
+  const ticket = ticketProtocol?.slice("lixh-ticket.".length);
+  const enrollment = ticket ? extensionConnectionTickets.get(ticket) : null;
+  if (!enrollment || enrollment.expiresAt <= Date.now()) {
+    if (ticket) extensionConnectionTickets.delete(ticket);
+    socket.write("HTTP/1.1 401 Unauthorized\\r\\nConnection: close\\r\\n\\r\\n");
+    socket.destroy();
+    return;
+  }
+  extensionConnectionTickets.delete(ticket);
+  extensionWebSocketServer.handleUpgrade(req, socket, head, ws => {
+    extensionSockets.set(enrollment.deviceId, ws);
+    ws.send(JSON.stringify({ type: "connected", deviceId: enrollment.deviceId, serverTime: new Date().toISOString() }));
+    ws.on("message", raw => {
+      let message;
+      try { message = JSON.parse(raw.toString()); } catch { ws.close(1008, "invalid message"); return; }
+      if (message?.type === "ping") {
+        ws.send(JSON.stringify({ type: "pong", serverTime: new Date().toISOString() }));
+      } else if (message?.type !== "ack") {
+        ws.close(1008, "unsupported message");
+      }
+    });
+    ws.on("close", () => { if (extensionSockets.get(enrollment.deviceId) === ws) extensionSockets.delete(enrollment.deviceId); });
+    ws.on("error", () => { if (extensionSockets.get(enrollment.deviceId) === ws) extensionSockets.delete(enrollment.deviceId); });
+    extensionWebSocketServer.emit("connection", ws, req);
+  });
+});
+const extensionTicketCleanup = setInterval(() => {
+  const now = Date.now();
+  for (const [ticket, value] of extensionConnectionTickets) if (value.expiresAt <= now) extensionConnectionTickets.delete(ticket);
+}, 10_000);
+extensionTicketCleanup.unref();
+
 server.listen(port, host, () => process.stdout.write(`Lixh Browser gateway listening on http://${host}:${port}\\n`));
 
 async function shutdown() {
   clearInterval(cleanupInterval);
+  clearInterval(extensionTicketCleanup);
+  for (const ws of extensionSockets.values()) ws.close(1001, "gateway shutdown");
+  extensionSockets.clear();
+  extensionWebSocketServer.close();
   await new Promise((resolve, reject) => {
     server.close(error => error ? reject(error) : resolve());
     server.closeIdleConnections();
