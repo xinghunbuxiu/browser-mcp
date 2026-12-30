@@ -159,7 +159,7 @@ export function createBrowserExtensionStore(pool) {
       await pool.query(
         `INSERT INTO security_audit_events
            (actor_user_id, event_type, subject_type, subject_id, outcome, metadata)
-         VALUES ($1, $2, 'browser_extension_consent', $2, 'success', $3::jsonb)`,
+         VALUES ($1, $2, 'browser_extension_consent', $1, 'success', $3::jsonb)`,
         [userId, granted ? "browser_extension.promotion_consent.granted" : "browser_extension.promotion_consent.revoked",
           JSON.stringify({ policyVersion })]
       );
